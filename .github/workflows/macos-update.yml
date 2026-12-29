@@ -2,6 +2,10 @@ name: Verify published Mac update
 on:
   workflow_dispatch:
     inputs:
+      candidate:
+        description: Try the updater from source on a disposable copy of the older app
+        type: boolean
+        default: false
       installed:
         description: Older signed release version without v
         default: '0.0.5'
@@ -22,8 +26,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/client-setup
+        if: inputs.candidate
+      - name: Build candidate updater
+        if: inputs.candidate
+        run: ./scripts/build-core.sh "$RUNNER_TEMP/candidate"
       - name: Test the published updater with a disposable installation
         env:
+          CANDIDATE: ${{ inputs.candidate }}
           INSTALLED: ${{ inputs.installed }}
           DIGEST: ${{ inputs.sha256 }}
         run: bash scripts/test-macos-update.sh

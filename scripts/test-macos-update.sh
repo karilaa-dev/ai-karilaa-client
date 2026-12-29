@@ -26,8 +26,14 @@ codesign --verify --deep --strict "$app"
 team=$(codesign -dv --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]]
 requirement="anchor apple generic and identifier \"app.karilaa.ai.client\" and certificate leaf[subject.OU] = \"$team\""
-codesign --verify --strict --deep -R "$requirement" "$app"
+codesign --verify --strict --deep -R="$requirement" "$app"
 [[ $(cat "$app/Contents/Resources/core/VERSION") == "$INSTALLED" ]]
+if [[ ${CANDIDATE:-false} == true ]]; then
+  # Replace just the worker in this disposable copy, leaving the original
+  # version and the signed main executable as the reference identity.
+  echo "Using the candidate worker"
+  install -m 755 "$RUNNER_TEMP/candidate/ka-client" "$worker"
+fi
 # A user can start the old tray before a release goes live. Force a fresh
 # watcher here and test the web-triggered update separately in all cases.
 python3 - "$worker" <<'PY'
@@ -57,13 +63,13 @@ if [[ $result != 0 ]]; then
   fetch "https://github.com/$repo/releases/download/v$latest/$asset" --max-filesize "$size" -o new.dmg
   echo "$hash  new.dmg" | shasum -a 256 -c -
   hdiutil attach -readonly -nobrowse -mountpoint "$root/volume" new.dmg
-  codesign --verify --strict --deep -R "$requirement" "volume/AI KaRiLaA.app"
+  codesign --verify --strict --deep -R="$requirement" "volume/AI KaRiLaA.app"
   spctl --assess --type execute "volume/AI KaRiLaA.app"
   echo "The target disk image passed download and signature checks"
   exit "$result"
 fi
 [[ $(cat "$app/Contents/Resources/core/VERSION") == "$latest" ]]
-codesign --verify --strict --deep -R "$requirement" "$app"
+codesign --verify --strict --deep -R="$requirement" "$app"
 spctl --assess --type execute "$app"
 "$app/Contents/MacOS/AI KaRiLaA" --verify
 echo "Verified signed update from $INSTALLED to $latest"
