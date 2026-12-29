@@ -95,6 +95,9 @@ fn capture_snapshot(home: str, cfg: Config, req: Request, mut reply: Reply) -> b
             offset += n
         }
         if !raster_image(req.path, data) || std.sys.stat_meta(source.fstat()?) != info { return false }
+        // A new screenshot may have replaced the file since view_image read it.
+        // Check the exact buffer we will save before creating or evicting any copies.
+        if std.enc.hex_str(std.crypto.sha256(data.view_of())) != req.snapshotSha256 { return false }
         let lock = std.sys.Fs.try_lock_path(join(home, "connection.json"))?
         let .Some(guard) = move lock else { return false }
         defer guard.release()

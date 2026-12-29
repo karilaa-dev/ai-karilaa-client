@@ -1,6 +1,6 @@
 // Loopback-only exercise of the native worker, authenticated channel, tray pipe and Codex.
 import assert from "node:assert/strict";
-import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,7 +123,7 @@ async function connect(pinned = true) {
   assert.equal(hello.clientVersion, version);
   assert.equal(hello.codexVersion, codexVersion);
   assert.equal(hello.uploadRevisions, true);
-  assert.equal(hello.toolImageSnapshots, true);
+  assert.equal(hello.verifiedToolImageSnapshots, true);
   assert.equal(hello.clientUpdate, true);
   assert.equal(hello.codexUpdate, !pinned, "Pinned Codex paths cannot be replaced remotely");
   return { ws, encode, reply, hello };
@@ -235,11 +235,15 @@ async function checkComputerFiles(folder, send, reply) {
 async function checkSnapshots(folder, exchange, secret, peer) {
   const path = "frame.PNG";
   const first = randomUUID(), second = randomUUID();
-  const capture = { action: "snapshot", path, snapshot: first, limit: 12 * 1024 * 1024 };
+  const digest = bytes => createHash("sha256").update(bytes).digest("hex");
   const image = readFileSync(join(root, "assets/icon-192.png"));
   const replacement = readFileSync(join(root, "assets/icon-512.png"));
   const target = join(folder, path);
   writeFileSync(target, image);
+  const capture = { action: "snapshot", path, snapshot: first, limit: 12 * 1024 * 1024, snapshotSha256: digest(readFileSync(target)) };
+  for (const snapshotSha256 of [undefined, "", "a".repeat(63), "g".repeat(64), capture.snapshotSha256.toUpperCase(), digest(replacement)]) {
+    await exchange({ ...capture, snapshotSha256 }, false);
+  }
   for (const fields of [{ snapshot: "" }, { snapshot: "invalid" }, { path: "../frame.PNG" }, { limit: image.length - 1 },
     { mode: "full" }, { path: ".git/frame.png" }, { path: "scope.txt" }]) {
     await exchange({ ...capture, ...fields }, false);
@@ -259,9 +263,14 @@ async function checkSnapshots(folder, exchange, secret, peer) {
     assert.equal(statSync(cache).mode & 0o077, 0);
     assert.equal(statSync(join(cache, name)).mode & 0o077, 0);
   }
+  // A later view of the same path can race a program overwriting the screenshot.
+  const pending = { ...capture, snapshot: second, snapshotSha256: digest(readFileSync(target)) };
   writeFileSync(target, replacement);
-  await exchange(capture, false);
-  await exchange({ ...capture, snapshot: second });
+  await exchange(pending, false);
+  assert.deepEqual(readdirSync(cache), [name]);
+  const updated = digest(readFileSync(target));
+  await exchange({ ...capture, snapshotSha256: updated }, false);
+  await exchange({ ...pending, snapshotSha256: updated });
   const stat = { action: "stat", path, snapshot: first };
   assert.equal((await exchange({ action: "stat", path })).size, replacement.length);
   await exchange({ ...stat, snapshot: "" }, false);
@@ -271,7 +280,7 @@ async function checkSnapshots(folder, exchange, secret, peer) {
   await exchange({ ...stat, folder: join(folder, "other") }, false);
   await exchange({ ...stat, action: "read" }, false);
   writeFileSync(target, "<svg>content</svg>");
-  await exchange({ ...capture, snapshot: randomUUID() }, false);
+  await exchange({ ...capture, snapshot: randomUUID(), snapshotSha256: digest(readFileSync(target)) }, false);
   rmSync(target);
   for (const [snapshot, bytes] of [[first, image], [second, replacement]]) {
     assert.equal((await exchange({ ...stat, snapshot })).size, bytes.length);

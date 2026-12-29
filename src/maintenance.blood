@@ -7,7 +7,7 @@ struct Capabilities {
     sandbox: str,
     clientVersion: str,
     uploadRevisions: bool = true,
-    toolImageSnapshots: bool = true,
+    verifiedToolImageSnapshots: bool = true,
     codexVersion: str,
     clientUpdate: bool,
     codexUpdate: bool,
