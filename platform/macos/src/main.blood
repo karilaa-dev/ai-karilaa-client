@@ -105,7 +105,17 @@ fn run(app: Obj, exe: str, resources: str, state: str, verify: bool) -> u8
     let login = option(menu, target, sel, "Auto start")
     let disable = option(menu, target, sel, "Disable Auto mode")
     let close = option(menu, target, sel, "Close")
-    if verify { return 0 }
+    if verify {
+        // Exercise AppKit callbacks and native input controls on the build host.
+        // No connection, login item registration or account data is needed.
+        let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 64.0 }))
+        let field = input(form, "Computer name", 4.0, false)
+        Cocoa.set_text(field, ns("Test Mac"))
+        if string(Cocoa.text(field)) != "Test Mac" { return 1 }
+        Cocoa.perform(menu, 1)
+        if !selected(disable) || selected(login) || selected(close) { return 1 }
+        return 0
+    }
     if !invoke(exe, "status", "") && !setup(app, exe) { return 0 }
     let bar = Cocoa.bar(Cocoa.bars())
     let item = Cocoa.item(bar, -2.0)

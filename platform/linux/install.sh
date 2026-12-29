@@ -22,7 +22,8 @@ systemctl --user show --property=Version --value >/dev/null || {
 cat <<'NOTICE'
 Connect this computer to AI KaRiLaA
 Open Settings → Computers on your website, then add this computer.
-Use a code from your own account only. That account will be able to run
+Use a code from your own account only. While the client is active,
+the website and potentially its owner can run
 commands and read files. Auto uses the Codex sandbox. Full access can
 modify files anywhere your user can write, without individual prompts.
 The client will run as your user whenever you sign in.

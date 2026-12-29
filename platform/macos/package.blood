@@ -53,6 +53,7 @@ Package {
             "openPanel",
             "outputImage",
             "path",
+            "performActionForItemAtIndex:",
             "registerAndReturnError:",
             "release",
             "removeStatusItem:",

@@ -77,6 +77,7 @@ extern service Cocoa {
     @objc("setTemplate:") fn template_image(o: Obj, mask: bool);
     @objc("setMenu:") fn set_menu(item: Obj, menu: Obj);
     @objc("addItemWithTitle:action:keyEquivalent:") fn option(menu: Obj, title: Obj, sel: u64, key: Obj) -> Obj;
+    @objc("performActionForItemAtIndex:") fn perform(menu: Obj, index: i64);
     @objc("setTarget:") fn target(item: Obj, target: Obj);
     @objc("state") fn state(item: Obj) -> i64;
     @objc("setState:") fn check(item: Obj, state: i64);
