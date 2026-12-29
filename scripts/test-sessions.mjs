@@ -1,6 +1,6 @@
 // Loopback-only exercise of the native worker, authenticated channel, tray pipe and Codex.
 import assert from "node:assert/strict";
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,9 +18,11 @@ assert.equal(binaries.length, 1, "Expected one pinned native Codex CLI");
 // An independent protocol peer using the same wire format as the web server.
 const aad = Buffer.from("ai-karilaa/v2");
 const randomKey = () => randomBytes(32).toString("base64");
-const shared = randomBytes(32);
-const serverKey = randomKey();
-const peer = randomKey();
+const identity = generateKeyPairSync("x25519");
+const serverKey = Buffer.from(identity.publicKey.export({ format: "jwk" }).x, "base64url").toString("base64");
+const invitation = randomBytes(16).toString("hex").toUpperCase();
+const oldToken = randomBytes(32).toString("base64url");
+let peer, shared, pairStatus = 403, pairRequests = 0;
 function channel(context) {
   const derive = role => Buffer.from(hkdfSync("sha256", shared, context, "ai-karilaa/v2/" + role, 32));
   const outbound = derive("server"), inbound = derive("client");
@@ -30,7 +32,7 @@ function channel(context) {
     encode(message) {
       const cipher = createCipheriv("aes-256-gcm", outbound, nonce(sent++));
       cipher.setAAD(aad);
-      return Buffer.concat([cipher.update(JSON.stringify(message)), cipher.final(), cipher.getAuthTag()]).toString("base64");
+      return Buffer.concat([cipher.update(typeof message === "string" ? message : JSON.stringify(message)), cipher.final(), cipher.getAuthTag()]).toString("base64");
     },
     decode(frame) {
       const data = Buffer.from(frame, "base64");
@@ -47,7 +49,28 @@ const events = new EventEmitter();
 const queue = on(events, "socket");
 const server = Bun.serve({
   hostname: "127.0.0.1", port: 0, development: false,
-  fetch(request, server) {
+  async fetch(request, server) {
+    if (new URL(request.url).pathname === "/api/device/pair") {
+      pairRequests++;
+      assert.equal(request.method, "POST");
+      assert.equal(request.headers.get("x-client-protocol"), "2");
+      assert.equal(request.headers.get("x-chat-request"), "1");
+      assert(!request.headers.has("authorization"));
+      const body = await request.json();
+      if (pairStatus !== 200) return new Response(null, { status: pairStatus });
+      peer = body.peer;
+      const publicKey = createPublicKey({ format: "jwk", key: {
+        kty: "OKP", crv: "X25519", x: Buffer.from(peer, "base64").toString("base64url"),
+      } });
+      shared = diffieHellman({ privateKey: identity.privateKey, publicKey });
+      const link = channel(["pair", serverKey, peer].join("/"));
+      const proposed = link.decode(body.payload);
+      assert.equal(proposed.name, "Test computer");
+      assert.equal(proposed.code, invitation);
+      assert.equal(proposed.previous, createHmac("sha256", createHash("sha256").update(oldToken).digest())
+        .update(["ai-karilaa/v2/upgrade", invitation, peer].join("/")).digest("hex"));
+      return Response.json({ payload: link.encode("paired") });
+    }
     if (new URL(request.url).pathname === "/api/device/live" && server.upgrade(request, { data: request.headers })) return;
     return new Response(null, { status: 404 });
   },
@@ -162,11 +185,38 @@ try {
   copyFileSync(source, worker);
   writeFileSync(join(process.platform === "linux" ? profile : core, "VERSION"), version);
   mkdirSync(project);
-  writeFileSync(join(project, "scope.txt"), peer);
   mkdirSync(state, { recursive: true });
-  writeFileSync(config, JSON.stringify({
-    Origin: server.url.origin, Key: shared.toString("base64"), Server: serverKey, Peer: peer, Folder: project,
-  }), { mode: 0o600 });
+  const previous = JSON.stringify({ Origin: server.url.origin, Token: oldToken, Folder: project });
+  writeFileSync(config, previous, { mode: 0o600 });
+  const env = { ...process.env, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, XDG_CONFIG_HOME: profile,
+    CODEX_HOME: join(profile, ".codex"), AI_KARILAA_CODEX: binaries[0] };
+  const defaults = Bun.spawnSync([worker, "setup-defaults"], { cwd: profile, env });
+  assert.equal(defaults.exitCode, 0);
+  assert.equal(defaults.stdout.toString(), server.url.origin + "\n" + project + "\n");
+  const code = ["K2", invitation, serverKey].join(".");
+  async function enroll(address, token, expected) {
+    const input = [address, token, "Test computer", project, ""].join("\n");
+    const proc = Bun.spawn([worker, "setup"], { cwd: profile, env, stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe" });
+    const [result, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    assert.equal(result, expected, "Unexpected setup result");
+    assert(!out.includes(oldToken) && !err.includes(oldToken) && !out.includes(code) && !err.includes(code));
+    if (expected !== 0) assert.equal(readFileSync(config, "utf8"), previous);
+  }
+  await enroll(server.url.origin + "/wrong", code, 44);
+  await enroll(server.url.origin, "BAD-CODE", 45);
+  assert.equal(pairRequests, 0);
+  await enroll(server.url.origin + "/", code, 48);
+  pairStatus = 429;
+  await enroll(server.url.origin, code, 51);
+  pairStatus = 200;
+  await enroll(server.url.origin + "/chat/?view=computers", code, 0);
+  assert.equal(pairRequests, 3);
+  const paired = JSON.parse(readFileSync(config, "utf8"));
+  assert(!("Token" in paired));
+  assert.equal(paired.Origin, server.url.origin);
+  assert.equal(paired.Peer, peer);
+  writeFileSync(join(project, "scope.txt"), peer);
+  console.log("Setup, site and folder recovery, rejected codes, retry and encrypted upgrade pairing passed.");
   if (windows) writeFileSync(join(state, "sandbox.txt"), "mxc");
   function start(pinned = true) {
     const env = { ...process.env, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, XDG_CONFIG_HOME: profile,

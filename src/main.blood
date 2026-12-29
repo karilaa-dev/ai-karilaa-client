@@ -70,47 +70,11 @@ fn save_private(home: str, name: str, data: str) -> bool needs { std.os.Libc } {
 fn continuity(home: str, site: str, invitation: str, peer: str) -> str needs { std.sys.Fs } {
     try {
         let old = std.json.decode<Legacy>(std.sys.Fs.read_text(join(home, "connection.json"))?)?
-        if old.Origin != site || old.Token.len() != 43 { return "" }
+        if setup_origin(old.Origin) != site || old.Token.len() != 43 { return "" }
         let key = std.crypto.sha256(old.Token)
         defer std.mem.volatile_zero(mut key)
         std.enc.hex_str(std.crypto.hmac_sha256(key, "ai-karilaa/v2/upgrade/$invitation/$peer"))
     } catch { _ => "" }
-}
-
-fn enroll(home: str, site: str, name: str, folder: str, code: str) -> bool
-    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
-    if !valid_origin(site) || !absolute(folder, windows()) || code.len() != 80 || name.is_empty() { return false }
-    let parts = code.split(".")
-    if parts.len() != 3 || parts[0] != "K2" || parts[1].len() != 32 { return false }
-    let .Some(server) = decode_key(parts[2]) else { return false }
-    let .Some(secret) = random_secret() else { return false }
-    defer std.mem.volatile_zero(mut secret)
-    let peer = std.enc.base64_str(std.crypto.x25519_public(secret), .Standard)
-    try {
-        let key = std.crypto.x25519_shared(secret, server)?
-        defer std.mem.volatile_zero(mut key)
-        let .Some(link) = channel(key, "pair/${parts[2]}/$peer") else { return false }
-        std.sys.Fs.make_dir_all(home)?
-        std.sys.Fs.make_dir_all(folder)?
-        let path = std.os.physical_path(folder)?
-        if !absolute(path, windows()) { return false }
-        let dir = std.os.DirFd.open_dir_nofollow(path)?
-        dir.close_quiet()
-        let body = std.json.encode(Enrollment { name: name.clone(), platform: platform(), defaultFolder: path.clone(), code: parts[1].clone(),
-            previous: continuity(home, site, parts[1], peer) })
-        let .Some(payload) = seal_frame(mut link.outbound, body) else { return false }
-        let req = http.ClientRequest.post("$site/api/device/pair")
-            .with_json_body(std.json.encode(PairRequest { peer: peer.clone(), payload }))
-            .with_timeout(http.ClientTimeout { total_ms: 25000 })
-            .with_max_response_bytes(4096)
-            .with_header("X-Client-Protocol", "2")?
-            .with_header("X-Chat-Request", "1")?
-        let response = http.Client.execute(req)?
-        if response.status != 200 { return false }
-        let reply = response.json<Paired>()?
-        if (open_frame(mut link.inbound, reply.payload) ?? "") != "paired" { return false }
-        save_private(home, "connection.json", std.json.encode(Config { Origin: site.clone(), Key: std.enc.base64_str(key, .Standard), Server: parts[2].clone(), Peer: peer.clone(), Folder: path }))
-    } catch { _ => false }
 }
 
 pub fn main() -> u8 {
@@ -118,6 +82,12 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let home = state_dir()
         if home.is_empty() { return 1 }
+        if args.len() == 1 && args[0] == "setup-defaults" {
+            let defaults = setup_defaults(home)
+            if defaults.is_empty() { return 42 }
+            try { std.sys.Stdio.write_out(defaults)? } catch { _ => return 1 }
+            return 0
+        }
         if args.len() == 1 && args[0] == "status" {
             if read_config(home).is_some() { return 0 }
             return 42
@@ -163,13 +133,13 @@ pub fn main() -> u8 {
         if args.len() == 1 && args[0] == "setup" {
             let fields = try { std.sys.Stdio.read_all_bytes(16384)?.to_str()?.lines() } catch { _ => return 1 }
             if fields.len() != 4 { return 1 }
-            let site = fields[0].trim()
+            let site = setup_origin(fields[0])
             let code = fields[1].trim().replace(" ", "").replace("-", "")
             let local = loopback(site)
             provide { http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
-                if enroll(home, site, fields[2].trim(), fields[3].trim(), code) { return 0 }
-                std.sys.Stdio.eprintln("Pairing failed. Check your website, code and folder.")
-                return 1
+                let status = enroll(home, site, fields[2].trim(), fields[3].trim(), code)
+                if status != 0 { std.sys.Stdio.eprintln(setup_message(status)) }
+                return status
             }
         }
         let .Some(cfg) = read_config(home) else { return 42 }

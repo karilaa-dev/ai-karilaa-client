@@ -47,6 +47,7 @@ cat > "$package/core/ka-client" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 case $1 in
+  setup-defaults) [[ -e "$HOME/saved-settings" ]] || exit 42; cat "$HOME/saved-settings"; exit 0 ;;
   status) [[ ! -e "$HOME/status-failure" ]] || exit 1; [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" && ! -e "$HOME/legacy" ]] || exit 42; exit 0 ;;
   codex-version) echo '0.180.0'; exit 0 ;;
   install-codex) echo updated >> "$HOME/codex-updates"; exit 0 ;;
@@ -60,8 +61,10 @@ if [[ $1 == check ]]; then
 fi
 [[ $# == 1 && $1 == setup ]]
 mapfile -t input
-[[ ${#input[@]} == 4 && ${input[0]} == https://aitg.karilaa.dev && ${input[1]} == fake-code &&
-   ${input[2]} == "$(uname -n)" && ${input[3]} == "$HOME/.ai-karilaa" && -w "${input[3]}" ]]
+settings=(https://aitg.karilaa.dev "$HOME/.ai-karilaa")
+if [[ -e "$HOME/saved-settings" ]]; then mapfile -t settings < "$HOME/saved-settings"; fi
+[[ ${#input[@]} == 4 && ${input[0]} == "${settings[0]}" && ${input[1]} == fake-code &&
+   ${input[2]} == "$(uname -n)" && ${input[3]} == "${settings[1]}" && -w "${input[3]}" ]]
 mkdir -p "$XDG_CONFIG_HOME/AI Karilaa"
 echo setup >> "$HOME/pairings"
 printf 'fake token and %s\n' "${input[3]}" > "$XDG_CONFIG_HOME/AI Karilaa/connection.json"
@@ -235,9 +238,13 @@ printf 'y\n' | ai-karilaa update > "$HOME/pairing-instructions"
 grep -Fq 'ai-karilaa pair' "$HOME/pairing-instructions"
 [[ ! -f "$HOME/running" && ! -s "$flags" ]]
 rm "$HOME/legacy"
+printf '%s\n' 'https://example.invalid' "$HOME/Saved project" > "$HOME/saved-settings"
 printf 'AI_KARILAA_OPTIONS=--enable-full-access\n' > "$flags"
 printf '\n\nfake-code\ny\n' | ai-karilaa pair > /dev/null
 [[ -f "$HOME/running" && ! -s "$flags" && $(wc -l < "$HOME/pairings") == 2 ]]
+
+grep -Fq "$HOME/Saved project" "$pairing"
+rm "$HOME/saved-settings"
 
 # Registration must never overwrite existing system or user commands.
 rm "$cli"

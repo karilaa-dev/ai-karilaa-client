@@ -25,7 +25,6 @@ extern service Cocoa {
     @objc("setAutoenablesItems:") fn autoenable(menu: Obj, enabled: bool);
     @objc("setImagePosition:") fn image_position(button: Obj, position: u64);
     @objc("processInfo") fn process(cls: Obj) -> Obj;
-    @objc("hostName") fn hostname(process: Obj) -> Obj;
     @objc("preferredLanguages") fn languages(cls: Obj) -> Obj;
     @objc("firstObject") fn first(list: Obj) -> Option<Obj>;
     @objc("standardUserDefaults") fn defaults(cls: Obj) -> Obj;

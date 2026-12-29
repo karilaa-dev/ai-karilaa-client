@@ -6,18 +6,8 @@ fn command(exe: str, action: str) -> std.sys.Command {
     cmd
 }
 
-fn invoke(exe: str, action: str, data: str) -> bool needs { std.sys.Process } {
-    try {
-        let child = std.sys.spawn_io(command(exe, action), std.sys.SpawnOptions.piped())?
-        if !data.is_empty() {
-            try { child.write_all(data)? } catch { _ => { child.abort(); return false } }
-        }
-        child.close_stdin()
-        match child.close_exit()? {
-            .Code { code } => code == 0,
-            _ => false,
-        }
-    } catch { _ => false }
+fn invoke(exe: str, action: str) -> bool needs { std.sys.Process } {
+    try { let _ = std.sys.Process.run(command(exe, action))?; true } catch { _ => false }
 }
 
 fn notify(message: str) needs { Cocoa } {
@@ -60,7 +50,7 @@ fn step(app: Obj) needs { Cocoa } {
 }
 
 fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
-    needs { Cocoa, std.sys.Process, std.sys.Fs, std.os.Libc } {
+    needs { Cocoa, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
     let .Some(image) = icon("$resources/Tray.png") else { return 1 }
     let .Some(cls) = Cocoa.subclass(Cocoa.objects(), c"KarilaaTrayController", 0) else { return 1 }
     let sel = Cocoa.selector(c"choose:")
@@ -72,7 +62,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     defer Cocoa.release(target)
     if !verify {
         if !ensure_codex(app, exe, language()) { return 1 }
-        if !invoke(exe, "status", "") {
+        if !invoke(exe, "status") {
             save("AllowFullAccess", "no")
             if !setup(app, exe, target, home) { return 0 }
         }
@@ -89,10 +79,14 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     if verify {
         // Exercise AppKit callbacks and native input controls on the build host.
         // No connection, login item registration or account data is needed.
-        let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 64.0 }))
-        let field = input(form, "Website", 4.0, false)
-        Cocoa.set_text(field, ns("Test Mac"))
-        if string(Cocoa.text(field)) != "Test Mac" { return 1 }
+        let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 124.0 }))
+        let field = input(form, "Website", 64.0, false)
+        let secret = input(form, "One-time code", 4.0, true)
+        let sample = "K2.0123456789ABCDEF0123456789ABCDEF.4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8="
+        Cocoa.set_text(field, ns("https://example.invalid"))
+        Cocoa.set_text(secret, ns(sample))
+        if string(Cocoa.text(field)) != "https://example.invalid" || sample.len() != 80 || string(Cocoa.text(secret)) != sample { return 1 }
+        if !verify_setup() { return 1 }
         let alert = Cocoa.new_obj(Cocoa.alerts())
         defer Cocoa.release(alert)
         let _ = Cocoa.button(alert, ns("Cancel"))

@@ -58,6 +58,12 @@ Allow registration with sudo to install the shared `/usr/local/bin/ai-karilaa` c
 
 Revoke the pairing on the website to remove the computer.
 
+### Pairing help
+
+Check that the website displayed above the code matches the website in setup. During an upgrade, setup offers your previous website and folder if the local pairing file is still available. You can paste the Computers page URL directly. Use a fresh code beginning with `K2.` and keep legacy pairing off. Requesting a new code replaces the previous one. Codes also expire after ten minutes or a server restart.
+
+Connecting to a public website does not require local network discovery or Full access. On macOS, setup reads the computer name locally. If the default folder is inaccessible, select another writable folder.
+
 ## Updates
 
 **Settings → Computers** shows the versions reported by each connected client. When a newer stable version is available, choose the component to update and confirm. The client must be idle. Only the two built-in updaters can be requested. The website cannot supply an installer, URL or command. A pinned `AI_KARILAA_CODEX` installation requires manual updates. Check the reported version after the client reconnects.

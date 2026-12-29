@@ -70,19 +70,56 @@ fn sandbox(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } 
     false
 }
 
+fn pairing_error(lang: str, status: u8) -> str {
+    match status {
+        44 => tr(lang, "Enter the HTTPS address of the website that issued your code.",
+            "Укажите HTTPS-адрес сайта, на котором вы получили код.",
+            "Укажіть HTTPS-адресу сайту, на якому ви отримали код."),
+        45 => tr(lang, "In Settings → Computers, turn off “Pair a v0.0.2 client” and copy a fresh K2 code. Paste the entire code.",
+            "В разделе «Настройки → Компьютеры» отключите «Подключить клиент v0.0.2» и скопируйте новый код K2. Вставьте его целиком.",
+            "У розділі «Налаштування → Комп’ютери» вимкніть «Під’єднати клієнт v0.0.2» і скопіюйте новий код K2. Вставте його повністю."),
+        46 => tr(lang, "Cannot open the default folder. Check its permissions or choose another folder.",
+            "Не удалось открыть папку по умолчанию. Проверьте права доступа или выберите другую папку.",
+            "Не вдалося відкрити типову папку. Перевірте права доступу або виберіть іншу папку."),
+        47 => tr(lang, "Cannot connect securely to the website. Check its address and your internet connection.",
+            "Не удалось установить защищённое соединение с сайтом. Проверьте адрес и подключение к интернету.",
+            "Не вдалося встановити захищене з’єднання із сайтом. Перевірте адресу й підключення до інтернету."),
+        48 => tr(lang, "Check that the website matches the one that issued the code. Get a fresh code and try again.",
+            "Убедитесь, что указан тот же сайт, на котором вы получили код. Получите новый код и повторите попытку.",
+            "Переконайтеся, що вказано той самий сайт, на якому ви отримали код. Отримайте новий код і спробуйте ще раз."),
+        49 => tr(lang, "Cannot save the connection. Check available disk space and write permissions in your user profile.",
+            "Не удалось сохранить подключение. Проверьте свободное место на диске и права на запись в профиле пользователя.",
+            "Не вдалося зберегти підключення. Перевірте вільне місце на диску та права на запис у профілі користувача."),
+        50 => tr(lang, "Cannot verify the server response. Check the website address before trying again.",
+            "Не удалось проверить ответ сервера. Проверьте адрес сайта перед повторной попыткой.",
+            "Не вдалося перевірити відповідь сервера. Перевірте адресу сайту перед наступною спробою."),
+        51 => tr(lang, "Too many pairing attempts. Wait a minute before trying again.",
+            "Слишком много попыток подключения. Повторите попытку через минуту.",
+            "Забагато спроб підключення. Спробуйте ще раз за хвилину."),
+        _ => tr(lang, "Pairing failed. Reopen AI KaRiLaA and try again.",
+            "Не удалось подключиться. Перезапустите AI KaRiLaA и повторите попытку.",
+            "Не вдалося підключитися. Перезапустіть AI KaRiLaA і спробуйте ще раз."),
+    }
+}
+
 fn setup(w: u64, base: str, state: str, lang: str) -> bool
     needs { Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let saved = try { std.sys.Process.run(core(base, "setup-defaults"))?.stdout } catch { _ => "" }
+    let defaults = saved.lines()
+    let reuse = defaults.len() == 2 && !defaults[0].is_empty() && !defaults[1].is_empty()
+    let website = if reuse { defaults[0].clone() } else { "https://aitg.karilaa.dev" }
+    let path = if reuse { defaults[1].clone() } else { at(documents(), "AI KaRiLaA") }
     let _ = field(w, "STATIC", tr(lang,
         "While active, this app lets the website and potentially its owner run commands and access files on your PC. Only connect to a site you trust.",
         "Пока клиент работает, сайт и, возможно, его владелец смогут выполнять команды и получать доступ к файлам. Доверяйте только проверенным сайтам.",
         "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреним сайтам."), 0, 0, 20, 18, 458, 64)
     let _ = field(w, "STATIC", tr(lang, "Website", "Сайт", "Сайт"), 0, 0, 20, 84, 450, 20)
-    let url = field(w, "EDIT", "https://aitg.karilaa.dev", 11, 0x810080, 20, 106, 454, 26)
+    let url = field(w, "EDIT", website, 11, 0x810080, 20, 106, 454, 26)
     let _ = field(w, "STATIC", tr(lang, "One-time code from Settings → Computers", "Код из раздела «Настройки → Компьютеры»", "Код із розділу «Налаштування → Комп’ютери»"), 0, 0, 20, 145, 450, 20)
     let code = field(w, "EDIT", "", 12, 0x8100a0, 20, 167, 454, 26)
     let name = std.sys.Env.var_non_empty("COMPUTERNAME") ?? "Windows PC"
     let _ = field(w, "STATIC", tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 0, 0, 20, 206, 450, 20)
-    let folder = field(w, "EDIT", at(documents(), "AI KaRiLaA"), 14, 0x810080, 20, 228, 344, 26)
+    let folder = field(w, "EDIT", path, 14, 0x810080, 20, 228, 344, 26)
     let _ = field(w, "BUTTON", tr(lang, "Browse…", "Обзор…", "Огляд…"), 4, 0x10000, 374, 227, 100, 28)
     let _ = field(w, "STATIC", tr(lang, "Auto uses the Codex sandbox. PowerShell and OpenAI Codex CLI are required. Full access starts off.",
         "«Авто» использует песочницу Codex. Нужны PowerShell и OpenAI Codex CLI. Полный доступ выключен.",
@@ -106,7 +143,8 @@ fn setup(w: u64, base: str, state: str, lang: str) -> bool
             let _ = Win.set(button, wide(tr(lang, "Checking…", "Проверка…", "Перевірка…")))
             if sandbox(w, base, lang) {
                 let input = "${text(url)}\n${text(code)}\n$name\n${text(folder)}\n"
-                if invoke(core(base, "setup"), input) {
+                let status = invoke_status(core(base, "setup"), input)
+                if status == 0 {
                     try {
                         std.sys.write_text(at(state, "language.txt"), lang)?
                         std.sys.write_text(at(state, "tray.txt"), "")?
@@ -115,7 +153,7 @@ fn setup(w: u64, base: str, state: str, lang: str) -> bool
                     let _ = Win.show(w, 0)
                     return true
                 }
-                let _ = Win.alert(w, wide(tr(lang, "Pairing failed. Check the website, code and folder.", "Проверьте сайт, код и папку.", "Перевірте сайт, код і папку.")), wide("AI KaRiLaA"), 48)
+                let _ = Win.alert(w, wide(pairing_error(lang, status)), wide("AI KaRiLaA"), 48)
             }
             let _ = Win.set(button, wide(connect))
         }

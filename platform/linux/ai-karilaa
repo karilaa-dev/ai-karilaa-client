@@ -72,15 +72,25 @@ full_enabled() {
 }
 
 pair() {
-  local server code folder name allow
+  local server code folder name allow saved
+  local default_server=https://aitg.karilaa.dev default_folder=$HOME/.ai-karilaa
+  local -a defaults
+  if saved=$(./core/ka-client setup-defaults </dev/null) && [[ -n $saved ]]; then
+    mapfile -t defaults <<< "$saved"
+    if [[ ${#defaults[@]} == 2 && -n ${defaults[0]} && ${defaults[1]} == /* &&
+          ${defaults[0]} != *[[:cntrl:]]* && ${defaults[1]} != *[[:cntrl:]]* ]]; then
+      default_server=${defaults[0]}
+      default_folder=${defaults[1]}
+    fi
+  fi
   say 'Open Settings → Computers on your website. Use your own code only. While active, this client lets the site and potentially its owner read files and run commands on this computer. Auto uses the Codex sandbox. Full access is off by default.' \
       'Откройте «Настройки → Компьютеры» на сайте. Используйте только свой код. Пока клиент работает, сайт и, возможно, его владелец смогут читать файлы и выполнять команды на компьютере. «Авто» использует песочницу Codex. Полный доступ по умолчанию выключен.' \
       'Відкрийте «Налаштування → Комп’ютери» на сайті. Використовуйте тільки власний код. Поки клієнт працює, сайт і, можливо, його власник зможуть читати файли й виконувати команди на комп’ютері. «Авто» використовує пісочницю Codex. Повний доступ типово вимкнено.'
   printf '\n'
-  read -r -p "$(say 'Website' 'Сайт' 'Сайт') [https://aitg.karilaa.dev]: " server
-  server=${server:-https://aitg.karilaa.dev}
-  read -r -p "$(say 'Default folder' 'Папка по умолчанию' 'Типова папка') [$HOME/.ai-karilaa]: " folder
-  folder=${folder:-"$HOME/.ai-karilaa"}
+  read -r -p "$(say 'Website' 'Сайт' 'Сайт') [$default_server]: " server
+  server=${server:-"$default_server"}
+  read -r -p "$(say 'Default folder' 'Папка по умолчанию' 'Типова папка') [$default_folder]: " folder
+  folder=${folder:-"$default_folder"}
   name=$(uname -n)
   [[ "$folder" == /* && "$folder" != / ]] || fail 'Use an absolute folder path.' 'Укажите абсолютный путь к папке.' 'Укажіть абсолютний шлях до папки.'
   read -r -s -p "$(say 'One-time code' 'Одноразовый код' 'Одноразовий код'): " code
@@ -94,9 +104,7 @@ pair() {
   mkdir -p -- "$folder"
   folder=$(cd -- "$folder" && pwd -P)
   [[ -w "$folder" && -x "$folder" ]] || fail 'Folder needs write access.' 'Нужна запись в папку.' 'Потрібен запис до папки.'
-  if ! printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup); then
-    fail 'Check your website, folder and pairing code.' 'Проверьте адрес сайта, папку и код.' 'Перевірте адресу сайту, папку й код.'
-  fi
+  printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup)
   unset code
   install -m 600 /dev/null access.env
 }

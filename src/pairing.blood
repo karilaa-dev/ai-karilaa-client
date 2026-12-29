@@ -1,0 +1,123 @@
+namespace karilaa
+
+fn has_controls(value: str) -> bool {
+    for c in value.chars() {
+        if c < 32 || c == 127 { return true }
+    }
+    false
+}
+
+// Accept the site address copied from the Computers page. Only the
+// origin is used for the request, never its query or fragment.
+fn setup_origin(input: str) -> str {
+    let raw = input.trim()
+    if raw.is_empty() || has_controls(raw) { return "" }
+    let parts = raw.split("://")
+    if parts.len() > 2 { return "" }
+    let scheme = if parts.len() == 2 { std.text.ascii_lower_str(parts[0]) } else { "https" }
+    let rest = if parts.len() == 2 { parts[1].clone() } else { raw.clone() }
+    let segments = rest.split("#")[0].split("?")[0].split("/")
+    if segments.len() > 3 || (segments.len() == 3 && (segments[1] != "chat" || !segments[2].is_empty())) { return "" }
+    if segments.len() == 2 && segments[1] != "chat" && !segments[1].is_empty() { return "" }
+    let host = std.text.ascii_lower_str(segments[0])
+    let origin = "$scheme://$host"
+    if !valid_origin(origin) { return "" }
+    if parts.len() == 1 && !host.contains(".") { return "" }
+    origin
+}
+
+// Expose only the two editable fields. The old credential stays in the
+// worker so a fresh K2 invitation can preserve the registration.
+fn setup_defaults(home: str) -> str needs { std.sys.Fs } {
+    try {
+        let json = std.json.Value.parse(std.sys.Fs.read_text(join(home, "connection.json"))?)?
+        let site = field_str(json, "Origin")
+        let folder = field_str(json, "Folder")
+        if !valid_origin(site) || has_controls(folder) || !absolute(folder, windows()) { return "" }
+        "$site\n$folder\n"
+    } catch { _ => "" }
+}
+
+fn device_name(input: str) -> str {
+    if input.is_empty() || input.len() > 80 || has_controls(input) {
+        if windows() { return "Windows PC" }
+        if std.os.target() is .MacOs { return "Mac" }
+        return "Linux PC"
+    }
+    input.clone()
+}
+
+fn setup_message(code: u8) -> str {
+    match code {
+        44 => "Check the website address in Settings → Computers.",
+        45 => "Copy a fresh K2 code from Settings → Computers with legacy mode off.",
+        46 => "Choose a folder you can open and write to.",
+        47 => "Could not connect securely. Check the website address and internet connection.",
+        48 => "The website rejected the pairing code. Check the website address and get a fresh K2 code from that site.",
+        49 => "Could not save the pairing on this computer. Check your account's file permissions.",
+        50 => "Could not verify the pairing response. Check that this website supports the current client.",
+        51 => "Too many pairing attempts. Wait a minute and try again.",
+        _ => "Pairing failed. Please try again.",
+    }
+}
+
+fn enroll(home: str, site: str, name: str, folder: str, code: str) -> u8
+    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
+    if !valid_origin(site) { return 44 }
+    if !absolute(folder, windows()) || has_controls(folder) { return 46 }
+    if code.len() != 80 { return 45 }
+    let parts = code.split(".")
+    if parts.len() != 3 || parts[0] != "K2" || parts[1].len() != 32 { return 45 }
+    for c in parts[1].chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70) { return 45 }
+    }
+    let .Some(server) = decode_key(parts[2]) else { return 45 }
+    let .Some(secret) = random_secret() else { return 1 }
+    defer std.mem.volatile_zero(mut secret)
+    let peer = std.enc.base64_str(std.crypto.x25519_public(secret), .Standard)
+    let key = try { std.crypto.x25519_shared(secret, server)? } catch { _ => return 45 }
+    defer std.mem.volatile_zero(mut key)
+    let .Some(link) = channel(key, "pair/${parts[2]}/$peer") else { return 1 }
+    try { std.sys.Fs.make_dir_all(home)? } catch { _ => return 49 }
+    let path = try {
+        std.sys.Fs.make_dir_all(folder)?
+        let resolved = std.os.physical_path(folder)?
+        if !absolute(resolved, windows()) || resolved.len() > 2048 || has_controls(resolved) { return 46 }
+        let dir = std.os.DirFd.open_dir_nofollow(resolved)?
+        dir.close_quiet()
+        resolved
+    } catch { _ => return 46 }
+    let body = std.json.encode(Enrollment { name: device_name(name), platform: platform(), defaultFolder: path.clone(), code: parts[1].clone(),
+        previous: continuity(home, site, parts[1], peer) })
+    let .Some(payload) = seal_frame(mut link.outbound, body) else { return 1 }
+    let response = try {
+        let req = http.ClientRequest.post("$site/api/device/pair")
+            .with_json_body(std.json.encode(PairRequest { peer: peer.clone(), payload }))
+            .with_timeout(http.ClientTimeout { total_ms: 25000 })
+            .with_max_response_bytes(4096)
+            .with_header("X-Client-Protocol", "2")?
+            .with_header("X-Chat-Request", "1")?
+        http.Client.execute(req)?
+    } catch { _ => return 47 }
+    if response.status == 429 { return 51 }
+    if response.status == 403 || response.status == 401 { return 48 }
+    if response.status != 200 { return 50 }
+    let reply = try { response.json<Paired>()? } catch { _ => return 50 }
+    if (open_frame(mut link.inbound, reply.payload) ?? "") != "paired" { return 50 }
+    if !save_private(home, "connection.json", std.json.encode(Config { Origin: site.clone(), Key: std.enc.base64_str(key, .Standard), Server: parts[2].clone(), Peer: peer.clone(), Folder: path })) { return 49 }
+    0
+}
+
+test "website copied from the computer settings page" {
+    assert setup_origin(" https://AI.EXAMPLE.ORG/ ") == "https://ai.example.org"
+    assert setup_origin("ai.example.org") == "https://ai.example.org"
+    assert setup_origin("https://ai.example.org/chat/?view=computers") == "https://ai.example.org"
+    assert setup_origin("http://127.0.0.1:3010/chat") == "http://127.0.0.1:3010"
+    assert setup_origin("http://ai.example.org/").is_empty()
+    assert setup_origin("https://user@ai.example.org/").is_empty()
+    assert setup_origin("https://ai.example.org//evil.example").is_empty()
+    assert setup_origin("https://ai.example.org/wrong/").is_empty()
+    assert setup_origin("https://ai.example.org:70000/").is_empty()
+    assert setup_origin("/chat/?view=computers").is_empty()
+    assert setup_origin("https://ai.example.org\nbad").is_empty()
+}

@@ -1,7 +1,7 @@
 namespace status
 
 fn ensure_codex(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
-    if invoke(exe, "check", "") { return true }
+    if invoke(exe, "check") { return true }
     Cocoa.activate(app, true)
     let alert = Cocoa.new_obj(Cocoa.alerts())
     defer Cocoa.release(alert)
@@ -14,7 +14,7 @@ fn ensure_codex(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Pr
     let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
     if Cocoa.modal(alert) != 1000 { return false }
     if progress(app, exe, "install-codex", tr(lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…"))
-        && invoke(exe, "check", "") { return true }
+        && invoke(exe, "check") { return true }
     notify(tr(lang,
         "Couldn’t verify Codex CLI. Check your connection and try again. The client requires Codex CLI 0.177.1 or later with exec-server.",
         "Не удалось проверить Codex CLI. Проверьте подключение и повторите попытку. Нужен Codex CLI 0.177.1 или новее с exec-server.",
@@ -22,14 +22,81 @@ fn ensure_codex(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Pr
     false
 }
 
+fn computer_name(host: str) -> str {
+    let name = if host.ends_with(".local") { host[0..host.len()-6].trim() } else { host.trim() }
+    if name.is_empty() || name.len() > 80 { return "Mac" }
+    for c in name.chars() { if c < 32 || c == 127 { return "Mac" } }
+    name
+}
+
+// The worker validates the previous settings and never sends the saved credential to the UI.
+fn previous_settings(output: str, mut website: str, mut path: str) {
+    let fields = output.lines()
+    if fields.len() != 2 || fields[0].is_empty() || !fields[1].starts_with("/") { return }
+    website = fields[0].clone()
+    path = fields[1].clone()
+}
+
+fn setup_error(lang: str, status: u8) -> str {
+    match status {
+        43 => tr(lang, "Check your Codex CLI installation and reopen AI KaRiLaA.",
+            "Проверьте установку Codex CLI и снова откройте AI KaRiLaA.",
+            "Перевірте встановлення Codex CLI та знову відкрийте AI KaRiLaA."),
+        44 => tr(lang, "Enter the HTTPS address of the website that issued the code.",
+            "Введите HTTPS-адрес сайта, на котором вы получили код.",
+            "Введіть HTTPS-адресу сайту, на якому ви отримали код."),
+        45 => tr(lang, "Copy a fresh K2 code from Settings → Computers → Add new computer. Leave legacy mode off.",
+            "Скопируйте новый код K2 в разделе «Настройки → Компьютеры → Добавить компьютер». Оставьте режим совместимости выключенным.",
+            "Скопіюйте новий код K2 у розділі «Налаштування → Комп’ютери → Додати комп’ютер». Залиште режим сумісності вимкненим."),
+        46 => tr(lang, "Can’t access this folder. Allow access in System Settings or choose another folder.",
+            "Нет доступа к папке. Разрешите доступ в Системных настройках или выберите другую папку.",
+            "Немає доступу до папки. Дозвольте доступ у Системних параметрах або виберіть іншу папку."),
+        47 => tr(lang, "Couldn’t establish a secure connection. Check the website address and your internet connection.",
+            "Не удалось установить защищённое соединение. Проверьте адрес сайта и подключение к интернету.",
+            "Не вдалося встановити захищене з’єднання. Перевірте адресу сайту та підключення до інтернету."),
+        48 => tr(lang, "The website rejected this code. Check that the address matches the website where you got the code, then request a new one.",
+            "Сайт отклонил код. Убедитесь, что указали адрес сайта, на котором получили код, и запросите новый.",
+            "Сайт відхилив код. Перевірте, чи вказали адресу сайту, на якому отримали код, і запитайте новий."),
+        49 => tr(lang, "Can’t save the connection. Check free space and write access to ~/Library/Application Support/AI Karilaa.",
+            "Не удалось сохранить подключение. Проверьте свободное место и права на запись в ~/Library/Application Support/AI Karilaa.",
+            "Не вдалося зберегти підключення. Перевірте вільне місце та права на запис у ~/Library/Application Support/AI Karilaa."),
+        50 => tr(lang, "Couldn’t verify the server’s response. Check the website address before requesting a new code.",
+            "Не удалось проверить ответ сервера. Проверьте адрес сайта, прежде чем запрашивать новый код.",
+            "Не вдалося перевірити відповідь сервера. Перевірте адресу сайту, перш ніж запитувати новий код."),
+        51 => tr(lang, "Too many pairing attempts. Wait a few minutes before trying again.",
+            "Слишком много попыток подключения. Повторите попытку через несколько минут.",
+            "Забагато спроб підключення. Спробуйте ще раз за кілька хвилин."),
+        _ => tr(lang, "Couldn’t finish setup. Reopen AI KaRiLaA and try again.",
+            "Не удалось завершить настройку. Снова откройте AI KaRiLaA и повторите попытку.",
+            "Не вдалося завершити налаштування. Знову відкрийте AI KaRiLaA та повторіть спробу."),
+    }
+}
+
+fn verify_setup() -> bool {
+    if computer_name("Test-Mac.local") != "Test-Mac" || computer_name(".local") != "Mac" || computer_name("Bad\nName") != "Mac" { return false }
+    let site = ""
+    let path = ""
+    previous_settings("https://example.invalid\n/Users/Test/Моя папка\n", mut site, mut path)
+    previous_settings("malformed\n", mut site, mut path)
+    if site != "https://example.invalid" || path != "/Users/Test/Моя папка" { return false }
+    for lang in ["en", "ru", "uk"] {
+        for status in 44u8..52u8 {
+            if setup_error(lang, status) == setup_error(lang, 1) { return false }
+        }
+    }
+    true
+}
+
 fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
-    needs { Cocoa, std.sys.Process, std.os.Libc } {
+    needs { Cocoa, std.sys.Process, std.sys.Env, std.os.Libc } {
     Cocoa.activate(app, true)
     let website = "https://aitg.karilaa.dev"
     let path = "$home/Documents/AI KaRiLaA"
     let pairing = ""
-    let host = string(Cocoa.hostname(Cocoa.process(Cocoa.processes())))
-    let computer = if host.ends_with(".local") { host[0..host.len()-6].clone() } else { host.clone() }
+    let defaults = try { std.sys.Process.run(command(exe, "setup-defaults"))?.stdout } catch { _ => "" }
+    previous_settings(defaults, mut website, mut path)
+    // Read the kernel's local name without asking Foundation to resolve this host.
+    let computer = computer_name(try { std.sys.Env.hostname()? } catch { _ => "" })
     loop {
         let lang = language()
         let alert = Cocoa.new_obj(Cocoa.alerts())
@@ -41,7 +108,7 @@ fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
             "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреному сайту. «Авто» використовує пісочницю Codex.")))
         let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 208.0 }))
         let url = input(form, tr(lang, "Website", "Сайт", "Сайт"), 154.0, false)
-        let code = input(form, tr(lang, "One-time code from Settings → Computers", "Код из раздела «Настройки → Компьютеры»", "Код із розділу «Налаштування → Комп’ютери»"), 96.0, true)
+        let code = input(form, tr(lang, "K2 code from Settings → Computers", "Код K2 из раздела «Настройки → Компьютеры»", "Код K2 із розділу «Налаштування → Комп’ютери»"), 96.0, true)
         let folder = input(form, tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 38.0, false)
         Cocoa.set_text(url, ns(website))
         Cocoa.set_text(code, ns(pairing))
@@ -70,17 +137,19 @@ fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
             if Cocoa.modal(panel) == 1 && Cocoa.url(panel) is .Some(chosen) { path = string(Cocoa.path(chosen)) }
             continue
         }
-        if website.is_empty() || !path.starts_with("/") || pairing.is_empty() {
-            notify(tr(lang, "Enter the website, code and absolute folder path.", "Укажите сайт, код и полный путь к папке.", "Укажіть сайт, код і повний шлях до папки."))
-            continue
-        }
+        if website.is_empty() || website.contains("\n") || website.contains("\r") { notify(setup_error(lang, 44)); continue }
+        if pairing.is_empty() || pairing.contains("\n") || pairing.contains("\r") { notify(setup_error(lang, 45)); continue }
+        if !path.starts_with("/") || path.contains("\n") || path.contains("\r") { notify(setup_error(lang, 46)); continue }
         let allow = Cocoa.state(full) == 1
         if allow && !authorize(app, target, lang) { continue }
-        if invoke(exe, "setup", "$website\n$pairing\n$computer\n$path\n") {
+        let status = progress_code(app, exe, "setup", tr(lang, "Connecting…", "Подключение…", "Підключення…"),
+            "$website\n$pairing\n$computer\n$path\n")
+        Cocoa.set_text(code, ns(""))
+        if status == 0 {
             save("AllowFullAccess", if allow { "yes" } else { "no" })
-            Cocoa.set_text(code, ns(""))
             return true
         }
-        notify(tr(lang, "Pairing failed. Check the website, code and folder.", "Не удалось подключиться. Проверьте сайт, код и папку.", "Не вдалося підключитися. Перевірте сайт, код і папку."))
+        if status == 45 || status == 48 || status == 49 || status == 50 { pairing = "" }
+        notify(setup_error(lang, status))
     }
 }

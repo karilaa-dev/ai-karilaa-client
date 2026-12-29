@@ -3,17 +3,21 @@ namespace tray
 fn at(base: str, path: str) -> str { std.path.join_in(.Windows, base, path) }
 
 fn invoke(cmd: std.sys.Command, input: str) -> bool needs { std.sys.Process } {
+    invoke_status(cmd, input) == 0
+}
+
+fn invoke_status(cmd: std.sys.Command, input: str) -> u8 needs { std.sys.Process } {
     try {
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
         if !input.is_empty() {
-            try { child.write_all(input)? } catch { _ => { child.abort(); return false } }
+            try { child.write_all(input)? } catch { _ => { child.abort(); return 1 } }
         }
         child.close_stdin()
         match child.close_exit()? {
-            .Code { code } => code == 0,
-            _ => false,
+            .Code { code } => code,
+            _ => 1,
         }
-    } catch { _ => false }
+    } catch { _ => 1 }
 }
 
 fn core(base: str, action: str) -> std.sys.Command {

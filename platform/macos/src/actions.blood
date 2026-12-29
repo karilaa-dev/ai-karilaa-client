@@ -2,7 +2,14 @@ namespace status
 
 // Keep the menu and progress window responsive while the helper is running.
 fn progress(app: Obj, exe: str, action: str, label: str) -> bool needs { Cocoa, std.sys.Process } {
-    let child = try { std.sys.spawn_io(command(exe, action), std.sys.SpawnOptions.piped())? } catch { _ => return false }
+    progress_code(app, exe, action, label, "") == 0
+}
+
+fn progress_code(app: Obj, exe: str, action: str, label: str, data: str) -> u8 needs { Cocoa, std.sys.Process } {
+    let child = try { std.sys.spawn_io(command(exe, action), std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
+    if !data.is_empty() {
+        try { child.write_all(data)? } catch { _ => { child.abort(); return 1 } }
+    }
     child.close_stdin()
     let alert = Cocoa.new_obj(Cocoa.alerts())
     defer Cocoa.release(alert)
@@ -15,12 +22,12 @@ fn progress(app: Obj, exe: str, action: str, label: str) -> bool needs { Cocoa, 
     defer Cocoa.hide(window, 0)
     loop {
         step(app)
-        let status = try { child.try_wait()? } catch { _ => { child.abort(); return false } }
+        let status = try { child.try_wait()? } catch { _ => { child.abort(); return 1 } }
         if status is .Some(exit) {
             child.abort()
             return match exit {
-                .Code { code } => code == 0,
-                _ => false,
+                .Code { code } => code,
+                _ => 1,
             }
         }
     }
