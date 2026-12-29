@@ -3,7 +3,9 @@ namespace karilaa
 @derive(std.Json)
 struct Config { Origin: str, Key: str, Server: str, Peer: str, Folder: str }
 @derive(std.Json)
-struct Enrollment { name: str, platform: str, defaultFolder: str, code: str }
+struct Enrollment { name: str, platform: str, defaultFolder: str, code: str, previous: str }
+@derive(std.Json)
+struct Legacy { Origin: str, Token: str, Folder: str }
 @derive(std.Json)
 struct Paired { payload: str }
 @derive(std.Json)
@@ -63,6 +65,18 @@ fn save_private(home: str, name: str, data: str) -> bool needs { std.os.Libc } {
     } catch { _ => false }
 }
 
+// A fresh invitation is mandatory. Prove continuity to the same site
+// without disclosing the old bearer or its database hash.
+fn continuity(home: str, site: str, invitation: str, peer: str) -> str needs { std.sys.Fs } {
+    try {
+        let old = std.json.decode<Legacy>(std.sys.Fs.read_text(join(home, "connection.json"))?)?
+        if old.Origin != site || old.Token.len() != 43 { return "" }
+        let key = std.crypto.sha256(old.Token)
+        defer std.mem.volatile_zero(mut key)
+        std.enc.hex_str(std.crypto.hmac_sha256(key, "ai-karilaa/v2/upgrade/$invitation/$peer"))
+    } catch { _ => "" }
+}
+
 fn enroll(home: str, site: str, name: str, folder: str, code: str) -> bool
     needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
     if !valid_origin(site) || !absolute(folder, windows()) || code.len() != 80 || name.is_empty() { return false }
@@ -82,7 +96,8 @@ fn enroll(home: str, site: str, name: str, folder: str, code: str) -> bool
         if !absolute(path, windows()) { return false }
         let dir = std.os.DirFd.open_dir_nofollow(path)?
         dir.close_quiet()
-        let body = std.json.encode(Enrollment { name: name.clone(), platform: platform(), defaultFolder: path.clone(), code: parts[1].clone() })
+        let body = std.json.encode(Enrollment { name: name.clone(), platform: platform(), defaultFolder: path.clone(), code: parts[1].clone(),
+            previous: continuity(home, site, parts[1], peer) })
         let .Some(payload) = seal_frame(mut link.outbound, body) else { return false }
         let req = http.ClientRequest.post("$site/api/device/pair")
             .with_json_body(std.json.encode(PairRequest { peer: peer.clone(), payload }))

@@ -184,9 +184,13 @@ jobs:
 
           Download the Windows x64 installer, macOS Apple Silicon disk image, or Linux archive for your processor. Windows builds are signed and timestamped. The macOS app and disk image are signed and notarized. Verify your download against `SHA256SUMS`.
 
+          **Upgrading from v0.0.2 requires one fresh pairing.** Use a new K2 code from the updated website. Keep the old device registered until you reconnect from the same installation and account to preserve existing chats. This client authenticates and encrypts commands and rejects altered or replayed messages. It requires a website that supports this protocol.
+
+          In **Settings → Computers**, check installed versions and request client or Codex updates while the computer is idle.
+
           This release uses the official Codex CLI and offers installation or updates during setup. Full access is off by default. You can enable it locally, then request it for a specific chat. Look for the activity indicator while the computer is in use. Use the Update menu item when a new signed release is available.
 
-          On Linux, run `curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash` as your regular user. The installer detects x86-64 or ARM64 and verifies the archive. To update, run `~/.local/lib/ai-karilaa/update.sh`.
+          On Linux, run `curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash` as your regular user. The installer detects x86-64 or ARM64 and verifies the archive. Use `ai-karilaa status`, `ai-karilaa update` or `ai-karilaa codex update`. To upgrade from v0.0.2, run `~/.local/lib/ai-karilaa/update.sh` once and then `ai-karilaa pair`.
 
           Open **Settings → Computers → Add new computer** on the website to pair. See the [setup guide](https://github.com/karilaa-dev/ai-karilaa-client#connect-a-computer) for platform instructions.
           NOTES

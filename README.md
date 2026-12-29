@@ -6,7 +6,7 @@ The server runs the model and keeps the conversation, file references and comman
 
 ## Connection security
 
-The updated client requires a fresh **K2** code from a trusted, signed-in website. Check the address before copying it. The code pins the server public key and contains a single-use invitation. Setup authenticates the enrollment response before saving the pairing. A previous bearer-token pairing cannot be upgraded in place. After reconnecting, remove the old entry in Settings.
+The updated client requires a fresh **K2** code from a trusted, signed-in website. Check the address before copying it. The code pins the server public key and contains a single-use invitation. Setup authenticates the enrollment response before saving the pairing. When upgrading from v0.0.2, use a new code on the same website and account. If the old pairing file is still present and registered, the client proves continuity and keeps your device name and existing chat links. The old credential stops working. Re-enable Full access locally if you need it.
 
 The client uses X25519 and [HKDF-SHA256](https://www.rfc-editor.org/rfc/rfc5869.html) to derive separate keys for each direction. Both endpoints contribute fresh challenges on every connection. [AES-GCM](https://www.rfc-editor.org/rfc/rfc5116.html) protects the contents and order of commands, replies and capability reports inside the WebSocket. A failed check ends the connection. There is no fallback to the legacy protocol.
 
