@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as profile:
                CODEX_HOME=str(Path(profile) / ".codex"))
     env.pop("AI_KARILAA_CODEX", None)
     env["PATH"] = str(cli.parent) + os.pathsep + env["PATH"]
-    subprocess.run([worker, "check"], env=env, cwd=profile, timeout=45, check=True)
+    subprocess.run([worker, "check"], env=env, cwd=profile, timeout=75, check=True)
     invalid_paths = [name, str(Path(profile) / name)]
     if not windows:
         outdated = Path(profile) / "old-codex"
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as profile:
         invalid_paths.append(str(outdated))
     for invalid in invalid_paths:
         env["AI_KARILAA_CODEX"] = invalid
-        result = subprocess.run([worker, "check"], env=env, cwd=profile, timeout=45)
+        result = subprocess.run([worker, "check"], env=env, cwd=profile, timeout=75)
         if result.returncode != 43:
             raise SystemExit("Missing or untrusted CLI accepted")
 print("Installed Codex CLI detected and invalid overrides rejected.")

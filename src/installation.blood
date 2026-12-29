@@ -81,19 +81,26 @@ fn check_shell() -> bool needs { std.sys.Env, std.sys.Process } {
     try {
         let shell = std.sys.command(powershell())
         shell.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", "exit 0"]
-        shell.timeout_ns = 10000000000
+        // The first PowerShell launch and antivirus scan may be slow on a
+        // fresh Windows profile. Keep a bounded wait while the UI pumps.
+        shell.timeout_ns = 25000000000
         let _ = std.sys.Process.run(shell)?
         true
     } catch { _ => false }
 }
 
 fn compatible(home: str, exe: str) -> bool needs { std.sys.Env, std.sys.Process } {
+    compatible_release(home, exe, "")
+}
+
+fn compatible_release(home: str, exe: str, expected: str) -> bool needs { std.sys.Env, std.sys.Process } {
     if !absolute(exe, windows()) { return false }
     try {
         let version = executor_command(exe, home)
         version.args = ["--version"]
-        version.timeout_ns = 10000000000
-        if !supported_codex(std.sys.Process.run(version)?.stdout) { return false }
+        version.timeout_ns = if windows() { 25000000000 } else { 10000000000 }
+        let output = std.sys.Process.run(version)?.stdout.trim()
+        if !supported_codex(output) || (!expected.is_empty() && output != "codex-cli $expected") { return false }
         let cmd = executor_command(exe, home)
         cmd.args = ["exec-server", "--help"]
         cmd.timeout_ns = 15000000000

@@ -138,18 +138,6 @@ fn install_script() -> str {
     script
 }
 
-// Never mask a failed download or a failed integrity check by accepting an
-// older CLI. Recovery is limited to PowerShell's second junction failing
-// after the official installer verified and selected this exact release.
-fn selected_release(home: str, exe: str, expected: str) -> bool needs { std.sys.Process, std.sys.Env } {
-    if !compatible(home, exe) { return false }
-    if expected.is_empty() { return true }
-    let cmd = executor_command(exe, home)
-    cmd.args = ["--version"]
-    cmd.timeout_ns = 10000000000
-    try { std.sys.Process.run(cmd)?.stdout.trim() == "codex-cli $expected" } catch { _ => false }
-}
-
 fn install_codex(home: str, progress: bool) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
     if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return 45 }
     if !check_shell() { return 44 }
@@ -177,11 +165,14 @@ fn install_codex(home: str, progress: bool) -> u8 needs { std.sys.Env, std.sys.P
     cmd.env = .Some(installer_env(windows()))
     cmd.cwd = home.clone()
     let status = install_stream(cmd, mut state)
+    // Never mask a failed download or a failed integrity check by accepting an
+    // older CLI. Recovery is limited to PowerShell's second junction failing
+    // after the official installer verified and selected this exact release.
     if status != 0 && !(windows() && status == 47 && state.link_failed && !state.version.is_empty()) { return status }
     advance(mut state, 4)
     advance(mut state, 5)
     let exe = if state.link_failed { package_path() } else { standalone_path() }
-    if !selected_release(home, exe, state.version) { return 72 }
+    if !compatible_release(home, exe, state.version) { return 72 }
     advance(mut state, 6)
     if !save_private(home, "codex.path", exe) { return 48 }
     0

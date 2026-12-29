@@ -57,10 +57,23 @@ jobs:
           blood --frozen test panel
       - name: Build the Windows installer and tray
         if: runner.os == 'Windows'
-        run: ./scripts/package-windows.ps1
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'windows-client'
+          ./scripts/package-windows.ps1 -StageOnly $stage
+          ./scripts/package-windows.ps1 -PackOnly $stage
       - name: Verify installation, setup and uninstall
         if: runner.os == 'Windows'
         run: ./scripts/test-windows.ps1 -Installer "dist/${{ matrix.package }}" -TestCodexInstall
+      # A portable test build lets a developer exercise setup without writing
+      # to the registered app or replacing a working installation.
+      - name: Upload portable Windows test build
+        if: runner.os == 'Windows' && (github.event_name == 'push' || inputs.upload_artifacts)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-portable-test
+          path: ${{ runner.temp }}/windows-client/app/
+          retention-days: 3
+          if-no-files-found: error
       - name: Build the macOS client
         if: runner.os == 'macOS'
         run: |
