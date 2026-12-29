@@ -95,7 +95,7 @@ async function connect(pinned = true) {
 }
 
 async function check() {
-  const key = { action: "key", mode: "auto", folder: project, id: randomUUID() };
+  const select = { action: "prepare", mode: "auto", folder: project, id: randomUUID(), session: randomUUID() };
   const tamper = await connect();
   const modified = Buffer.from(tamper.encode({ action: "revoke" }), "base64");
   modified[modified.length - 1] ^= 1;
@@ -103,11 +103,16 @@ async function check() {
   await next("close", tamper.ws);
 
   const replay = await connect();
-  const firstFrame = replay.encode(key);
+  const firstFrame = replay.encode(select);
   replay.ws.sendText(firstFrame);
   const proof = await replay.reply();
-  assert.equal(proof.id, key.id);
+  assert.equal(proof.id, select.id);
   assert.equal(proof.ok, true);
+  // Windows can give Bun a short TEMP path. The website always uses the
+  // canonical project path returned by prepare for commands and transfers.
+  const folder = proof.folder;
+  assert.equal(readFileSync(join(folder, "scope.txt"), "utf8"), peer);
+  const key = { action: "key", mode: "auto", folder, id: randomUUID() };
   replay.ws.sendText(firstFrame);
   await next("close", replay.ws);
 
@@ -127,7 +132,7 @@ async function check() {
   const first = randomUUID(), second = randomUUID();
   for (const session of [first, second]) {
     const id = randomUUID();
-    send({ action: "open", mode: "auto", folder: project, session, id });
+    send({ action: "open", mode: "auto", folder, session, id });
     const opened = await reply();
     assert.equal(opened.id, id);
     assert.equal(opened.ok, true);
@@ -157,6 +162,7 @@ try {
   copyFileSync(source, worker);
   writeFileSync(join(process.platform === "linux" ? profile : core, "VERSION"), version);
   mkdirSync(project);
+  writeFileSync(join(project, "scope.txt"), peer);
   mkdirSync(state, { recursive: true });
   writeFileSync(config, JSON.stringify({
     Origin: server.url.origin, Key: shared.toString("base64"), Server: serverKey, Peer: peer, Folder: project,
