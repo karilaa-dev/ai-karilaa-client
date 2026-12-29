@@ -96,12 +96,8 @@ fn update_app(app: Obj, exe: str, resources: str, lang: str, confirmed: bool) ->
     let _ = Cocoa.button(alert, ns(tr(lang, "Update", "Обновить", "Оновити")))
     let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
     if !confirmed && Cocoa.modal(alert) != 1000 { return false }
-    if !progress(app, exe, "update", tr(lang, "Updating…", "Обновление…", "Оновлення…")) {
-        notify(tr(lang, "Couldn’t verify or install the update. Make sure the signed app is in a writable Applications folder.",
-            "Не удалось проверить или установить обновление. Убедитесь, что подписанное приложение находится в доступной для записи папке «Программы».",
-            "Не вдалося перевірити або встановити оновлення. Переконайтеся, що підписана програма розташована в доступній для запису папці «Програми»."))
-        return false
-    }
+    let code = progress_code(app, exe, "update", tr(lang, "Updating…", "Обновление…", "Оновлення…"), "", .None)
+    if code != 0 { notify(update_error(lang, code)); return false }
     // Give the old single-instance application time to quit. Pass the
     // installed path as an argument so spaces and shell characters stay data.
     let cmd = std.sys.command("/bin/sh")

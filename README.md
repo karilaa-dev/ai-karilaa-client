@@ -72,7 +72,9 @@ You can run several chats at once on the same computer. Choose **Default** to gi
 
 **Settings → Computers** shows the versions reported by each connected client. When a newer stable version is available, choose the component to update and confirm. The client must be idle. Only the two built-in updaters can be requested. The website cannot supply an installer, URL or command. A pinned `AI_KARILAA_CODEX` installation requires manual updates. Check the reported version after the client reconnects.
 
-On Windows and Mac, **Update** checks for a newer stable GitHub release at startup and every four hours. It stays disabled while current or busy. When you choose to update, the client verifies the download digest and signing identity before installing. Automatic replacement requires a signed installation. On a Mac, place the application in a writable Applications folder first.
+**Upgrading a Mac from v0.0.6 or earlier** requires one manual install. Quit AI KaRiLaA from the menu bar, open the [latest signed disk image](https://github.com/karilaa-dev/ai-karilaa-client/releases/latest/download/ai-karilaa-macos-arm64.dmg), and drag AI KaRiLaA to Applications. Choose **Replace** and reopen it from Applications. Pairing and preferences are stored outside the app and stay in place.
+
+Windows and Mac check for a stable release at startup and every ten minutes. After a failed check they retry in one minute. On Mac, choose **Check for Updates…** from the menu bar to refresh immediately. Installation stays disabled while current or busy. The updater verifies the download digest and signing identity before replacing a signed installation. On a Mac the Applications folder must be writable.
 
 On Linux, use `ai-karilaa update`. Run `ai-karilaa pair` if you need to reconnect.
 

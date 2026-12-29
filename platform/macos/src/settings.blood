@@ -19,7 +19,12 @@ fn read_settings(exe: str, home: str, pairing: bool) -> panel.State needs { Coco
 
 fn read_versions(exe: str, mut s: panel.State) needs { std.sys.Process } {
     let report = try { std.sys.Process.run(command(exe, "settings-local"))?.stdout } catch { _ => "" }
+    let available = s.available
+    let failed = s.check_failed
     panel.details(mut s, report)
+    // A local Codex refresh has no new release information.
+    s.available = available
+    s.check_failed = failed
 }
 
 fn toggle_login(service: Obj, lang: str) needs { Cocoa } {
@@ -57,13 +62,12 @@ fn codex_update(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Pr
 }
 
 @derive(Copy)
-struct Tray { button: Obj, login: Obj, access: Obj, update: Obj, settings: Obj, close: Obj }
+struct Tray { button: Obj, login: Obj, access: Obj, update: Obj, refresh: Obj, settings: Obj, close: Obj }
 
 fn translate(tray: Tray, lang: str) needs { Cocoa } {
     Cocoa.caption(tray.settings, ns(settings_title(lang)))
     Cocoa.caption(tray.login, ns(tr(lang, "Auto start", "Автозапуск", "Автозапуск")))
     Cocoa.caption(tray.access, ns(full_title(lang)))
-    Cocoa.caption(tray.update, ns(tr(lang, "Update", "Обновить", "Оновити")))
     Cocoa.caption(tray.close, ns(tr(lang, "Close", "Закрыть", "Закрити")))
 }
 
@@ -93,6 +97,7 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
         defer probe.abort()
         probe.close_stdin()
         s.checking = true
+        if tray is .Some(item) { panel_updates(item, s) }
         window.redraw()
         loop {
             let pool = Cocoa.new_obj(Cocoa.pool_class())
@@ -102,10 +107,11 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
                 if active != s.busy {
                     s.busy = active
                     activity(item.button, active, s.lang)
+                    panel_updates(item, s)
                     window.redraw()
                 }
                 Cocoa.check(item.login, if s.login { 1 } else { 0 })
-                Cocoa.enabled(item.update, s.available && !s.busy)
+                if selected(item.refresh) && !s.checking { break }
                 Cocoa.enabled(item.access, s.full || !s.busy)
                 if selected(item.close) { return .Quit }
                 if selected(item.settings) { Cocoa.activate(app, true) }
@@ -133,8 +139,10 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
                         let _ = probe.read_stdout_within(mut bytes, 0)?
                         bytes.to_str()?
                     } catch { _ => "" }
+                    s.check_failed = true
                     panel.details(mut s, report)
                     s.checking = false
+                    if tray is .Some(item) { panel_updates(item, s) }
                     window.redraw()
                 }
             }
@@ -148,7 +156,7 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
                 .Browse => choose_folder(mut s)
                 .Language => {
                     save("ClientLanguage", s.lang)
-                    if tray is .Some(item) { translate(item, s.lang) }
+                    if tray is .Some(item) { translate(item, s.lang); panel_updates(item, s) }
                 }
                 .Full => {
                     if !s.full && (s.busy || !authorize(app, target, s.lang)) { continue }
