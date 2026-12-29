@@ -13,6 +13,7 @@ struct Request {
     offset: u64 = 0,
     limit: u64 = 0,
     end: bool = false,
+    stage: bool = false,
 }
 
 fn absolute(folder: str, windows: bool) -> bool {
@@ -55,7 +56,8 @@ fn decide(req: Request, full: bool, windows: bool, mut sessions: Set<str>) -> st
         "key" => "key",
         "stat" => if local_file(req.path) { "stat" } else { "deny" },
         "preview" => if local_file(req.path) { "preview" } else { "deny" },
-        "upload" => if local_file(req.path) { "upload" } else { "deny" },
+        "upload" => if local_file(req.path) && (!req.stage || ticket_path(req)) { "upload" } else { "deny" },
+        "publish" | "discard-upload" => if ticket_path(req) && req.data.len() == 64 { req.action.clone() } else { "deny" },
         "write" => if local_file(req.path) { "write" } else { "deny" },
         _ => "deny",
     }

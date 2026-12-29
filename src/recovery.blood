@@ -1,0 +1,85 @@
+namespace karilaa
+
+fn ticket_path(req: Request) -> bool {
+    if !valid_id(req.session) || !local_file(req.path) { return false }
+    let parts = req.path.split("/")
+    parts.len() == 3 && parts[0] == ".karilaa-files" && valid_id(parts[1])
+        && parts[2].starts_with("${req.session}-")
+}
+
+// The relay persists this opaque receipt before asking us to publish. It can
+// survive a lost acknowledgement without learning the file's content hash.
+fn upload_revision(key: str, req: Request, st: std.sys.Stat, digest: [u8; 32]) -> str {
+    let .Some(id) = st.file_id() else { return "" }
+    let scope = "upload-v1/${req.folder.len()}/${req.folder}/${req.path}/${id.dev}/${id.low}/${id.high}/${st.len}/${std.enc.hex_str(digest)}"
+    std.enc.hex_str(std.crypto.hmac_sha256(key, scope))
+}
+
+fn publish_upload(mut files: Vec<Upload>, req: Request) -> bool needs { Rename, std.os.Libc } {
+    for i in 0u64..files.len() {
+        if files[i].id != req.session { continue }
+        if files[i].folder != req.folder || files[i].path != req.path || files[i].revision.is_empty()
+            || files[i].revision != req.data { return false }
+        let .Some(u) = files.try_remove(i) else { return false }
+        return finish_upload(move u, true)
+    }
+    false
+}
+
+// Resolve only our private upload name, relative to open parent directories.
+// A changed file belongs to the user. An I/O error must remain retryable.
+fn discard_upload(key: str, req: Request, mut reply: Reply) -> bool needs { std.os.Libc } {
+    if req.mode != "auto" || !ticket_path(req) || req.data.len() != 64 { return false }
+    let .Some(dir) = parent_dir(req, false) else { return false }
+    defer dir.close_quiet()
+    let name = leaf(req.path)
+    let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK
+    let file = try { dir.open_at_bytes(name, flags, 0)? } catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { return false }
+            reply.data = "absent"
+            return true
+        },
+    }
+    defer std.os.close_quiet(move file)
+    try {
+        let raw = file.fstat()?
+        let st = std.sys.stat_meta(raw)
+        if st.file_id().is_none() { return false }
+        if std.sys.stat_mode(raw) & 61440 != 32768 || st.len != req.limit {
+            reply.data = "changed"
+            return true
+        }
+        let digest = std.crypto.Sha256.new()
+        let buf = Vec.zeroed_u8(std.num.min(CHUNK, st.len))
+        let offset = 0u64
+        while offset < st.len {
+            let len = std.num.min(st.len - offset, buf.len())
+            let n = file.pread(mut buf.items.slice_mut(0, len), offset)?
+            if n == 0 { return false }
+            digest.update(buf.view_of()[0..n])
+            offset += n
+        }
+        if upload_revision(key, req, st, digest.finish()) != req.data {
+            reply.data = "changed"
+            return true
+        }
+        let current = dir.open_at_bytes(name, flags, 0)?
+        defer std.os.close_quiet(move current)
+        if std.sys.stat_meta(current.fstat()?) != st { return false }
+        dir.unlink_at(name, 0)?
+        reply.data = "removed"
+        true
+    } catch { _ => false }
+}
+
+test "cleanup accepts only the generated name inside a thread" {
+    let session = "00000000-0000-0000-0000-000000000001"
+    let req = Request { action: "discard-upload", session: session.clone(), mode: "auto", folder: "/project",
+        path: ".karilaa-files/$session/$session-file.txt" }
+    assert ticket_path(req)
+    req.path = ".karilaa-files/$session/other-file.txt"
+    assert !ticket_path(req)
+    req.path = "../$session/$session-file.txt"
+    assert !ticket_path(req)
+}

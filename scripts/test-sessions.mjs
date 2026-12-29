@@ -122,6 +122,7 @@ async function connect(pinned = true) {
   assert.equal(hello.sandbox, windows ? "mxc" : "");
   assert.equal(hello.clientVersion, version);
   assert.equal(hello.codexVersion, codexVersion);
+  assert.equal(hello.uploadRevisions, true);
   assert.equal(hello.clientUpdate, true);
   assert.equal(hello.codexUpdate, !pinned, "Pinned Codex paths cannot be replaced remotely");
   return { ws, encode, reply, hello };
@@ -185,6 +186,47 @@ async function checkLinuxAuto(session, folder, send, reply) {
   console.log("Linux Auto verified project writes, private files, metadata, PID and network isolation.");
 }
 
+// Independent browser peer. The desktop holds its completed temporary file
+// until the caller can persist the opaque revision for later reconciliation.
+async function checkUploads(folder, send, reply) {
+  const rpc = async request => {
+    const id = randomUUID();
+    send({ id, folder, mode: "auto", ...request });
+    const result = await reply();
+    assert.equal(result.id, id);
+    assert.equal(result.ok, true, request.action);
+    return result.data;
+  };
+  const publicKey = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "X25519",
+    x: Buffer.from(await rpc({ action: "key" }), "base64").toString("base64url") } });
+  const browser = generateKeyPairSync("x25519");
+  const secret = diffieHellman({ privateKey: browser.privateKey, publicKey });
+  const peer = Buffer.from(browser.publicKey.export({ format: "jwk" }).x, "base64url").toString("base64");
+  for (const edit of [false, true]) {
+    const session = randomUUID();
+    const path = ".karilaa-files/" + randomUUID() + "/" + session + "-doc.txt";
+    const target = join(folder, path);
+    const iv = randomBytes(12);
+    const aes = Buffer.from(hkdfSync("sha256", secret, session, "ai-karilaa-file-v1/upload", 32));
+    const cipher = createCipheriv("aes-256-gcm", aes, iv);
+    cipher.setAAD(Buffer.from("0/1"));
+    const data = Buffer.concat([iv, cipher.update("hello"), cipher.final(), cipher.getAuthTag()]).toString("base64");
+    const revision = await rpc({ action: "upload", stage: true, offset: 0, end: true, session, path, peer, data });
+    assert.match(revision, /^[a-f0-9]{64}$/);
+    assert(!existsSync(target));
+    await rpc({ action: "publish", session, path, data: revision });
+    assert.equal(readFileSync(target, "utf8"), "hello");
+    if (edit) writeFileSync(target, "HELLO");
+    const discard = { action: "discard-upload", session, path, data: revision, limit: 5 };
+    assert.equal(await rpc(discard), edit ? "changed" : "removed");
+    if (edit) assert.equal(readFileSync(target, "utf8"), "HELLO");
+    else {
+      assert(!existsSync(target));
+      assert.equal(await rpc(discard), "absent");
+    }
+  }
+}
+
 async function check() {
   const select = { action: "prepare", mode: "auto", folder: project, id: randomUUID(), session: randomUUID() };
   const tamper = await connect();
@@ -240,6 +282,7 @@ async function check() {
   assert.equal(answer.id, second);
   assert("result" in answer.packet);
   if (process.platform === "linux") await checkLinuxAuto(second, folder, send, reply);
+  await checkUploads(folder, send, reply);
   send({ action: "close", id: randomUUID(), session: second });
   send(key);
   assert.equal((await reply()).ok, true);

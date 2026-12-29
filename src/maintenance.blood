@@ -6,6 +6,7 @@ struct Capabilities {
     full: bool,
     sandbox: str,
     clientVersion: str,
+    uploadRevisions: bool = true,
     codexVersion: str,
     clientUpdate: bool,
     codexUpdate: bool,

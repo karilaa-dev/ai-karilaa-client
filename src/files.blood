@@ -97,11 +97,12 @@ fn read_chunk(secret: [u8; 32], req: Request, mut reply: Reply) -> bool needs { 
 }
 
 struct Upload {
+    digest: std.crypto.Sha256, revision: str = "",
     id: str, action: str, peer: str, file: std.os.Fd, dir: std.os.DirFd, tmp: str, path: str, folder: str, offset: u64 = 0,
 }
 
 fn finish_upload(move u: Upload, commit: bool) -> bool needs { Rename, std.os.Libc } {
-    let Upload { file, dir, tmp, path, id: _, action: _, peer: _, folder: _, offset: _ } = move u
+    let Upload { file, dir, tmp, path, id: _, action: _, peer: _, folder: _, offset: _, digest: _, revision: _ } = move u
     let replaced = commit && windows() && replace_windows(dir, file, leaf(path))
     let closed = try { std.os.close(move file)?; true } catch { _ => false }
     let saved = replaced || (commit && !windows() && closed && try { dir.rename_at_bytes(tmp, dir, leaf(path))?; true } catch { _ => false })
@@ -110,7 +111,7 @@ fn finish_upload(move u: Upload, commit: bool) -> bool needs { Rename, std.os.Li
     saved
 }
 
-fn put_chunk(mut files: Vec<Upload>, secret: [u8; 32], req: Request) -> bool needs { Rename, std.os.Libc } {
+fn put_chunk(mut files: Vec<Upload>, secret: [u8; 32], req: Request, key: str, mut reply: Reply) -> bool needs { Rename, std.os.Libc } {
     if !valid_id(req.session) || req.data.len() > 1398140 { return false }
     let raw = try { std.enc.base64_decode_vec(req.data, .Standard)? } catch { _ => return false }
     let data = std.bytes.Bytes.new()
@@ -123,19 +124,25 @@ fn put_chunk(mut files: Vec<Upload>, secret: [u8; 32], req: Request) -> bool nee
     let i: u64 = 0
     while i < files.len() && files[i].id != req.session { i += 1 }
     if i == files.len() {
-        if i >= 8 || req.offset != 0 { return false }
+        if i >= 32 || req.offset != 0 { return false }
         let .Some(dir) = parent_dir(req, true) else { return false }
         let tmp = ".karilaa-${req.session}.part"
         let flags = std.os.O_CREAT | std.os.O_EXCL | std.os.O_WRONLY | std.os.O_CLOEXEC
         let file = try { dir.open_at_bytes(tmp, flags, 384)? } catch { _ => { dir.close_quiet(); return false } }
-        files.push(Upload { id: req.session.clone(), action: req.action.clone(), peer: req.peer.clone(),
+        files.push(Upload { digest: std.crypto.Sha256.new(), id: req.session.clone(), action: req.action.clone(), peer: req.peer.clone(),
             path: req.path.clone(), folder: req.folder.clone(), file, dir, tmp })
     }
     let .Some(u) = files.try_remove(i) else { return false }
-    if u.action != req.action || u.peer != req.peer || u.folder != req.folder || u.path != req.path || u.offset != req.offset { return finish_upload(move u, false) }
+    if !u.revision.is_empty() || u.action != req.action || u.peer != req.peer || u.folder != req.folder || u.path != req.path || u.offset != req.offset { return finish_upload(move u, false) }
     try { std.os.write_all(u.file, data)? } catch { _ => return finish_upload(move u, false) }
     u.offset += data.len()
-    if req.end { return finish_upload(move u, true) }
+    if req.action == "upload" { u.digest.update(data) }
+    if req.end && req.action == "upload" && req.stage {
+        let st = try { std.sys.stat_meta(u.file.fstat()?) } catch { _ => return finish_upload(move u, false) }
+        u.revision = upload_revision(key, req, st, u.digest.finish())
+        if u.revision.is_empty() { return finish_upload(move u, false) }
+        reply.data = u.revision.clone()
+    } else if req.end { return finish_upload(move u, true) }
     files.push(move u)
     true
 }
