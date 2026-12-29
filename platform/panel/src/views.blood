@@ -171,6 +171,8 @@ fn updates(s: State, mut v: ui.View<Msg>) {
     v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         if s.busy {
             v.text_box("busy", tr(s.lang, "Updates are paused during a chat.", "Дождитесь завершения работы в чатах.", "Дочекайтеся завершення роботи в чатах."), .Fill, .Hug, note)
+        } else if s.check_failed && !s.checking {
+            v.text_box("check-error", tr(s.lang, "Couldn’t check for app updates. Try again.", "Не удалось проверить обновления приложения. Повторите попытку.", "Не вдалося перевірити оновлення програми. Спробуйте ще раз."), .Fill, .Hug, note)
         } else { v.space() }
         let label = if s.checking { tr(s.lang, "Checking…", "Проверка…", "Перевірка…") }
             else { tr(s.lang, "Check for updates", "Проверить обновления", "Перевірити оновлення") }

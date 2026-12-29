@@ -84,17 +84,22 @@ pub fn main() -> u8 {
             try { std.sys.Stdio.write_out(report)? } catch { _ => return 1 }
             return 0
         }
+        if args.len() == 1 && args[0] == "check-update" {
+            return check_code(check_update())
+        }
         if args.len() == 1 && args[0] == "updates" {
+            let available = false
             loop {
-                let event: [u8; 1] = [if check_update().is_some() { 49 } else { 48 }]
+                let status = check_code(check_update())
+                if status != 12 { available = status == 10 }
+                let event: [u8; 1] = [if available { 49 } else { 48 }]
                 let ok = try { std.sys.Stdio.write_out_or_broken_pipe(event)? } catch { _ => false }
                 if !ok { return 0 }
-                std.time.sleep(std.time.seconds(14400))
+                std.time.sleep(std.time.seconds(if status == 12 { 60 } else { 600 }))
             }
         }
         if args.len() == 1 && args[0] == "update" {
-            if perform_update(home) { return 0 }
-            return 1
+            return perform_update(home)
         }
         if args.len() == 2 && args[0] == "probe" {
             if probe_windows(home, args[1]) { return 0 }

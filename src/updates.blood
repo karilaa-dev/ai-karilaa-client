@@ -3,33 +3,47 @@ namespace karilaa
 const REPO: str = "karilaa-dev/ai-karilaa-client"
 struct Update { version: str, url: str, digest: str, size: u64 }
 
-fn release(json: str, installed: str, asset: str) -> Option<Update> {
+// Keep "up to date" distinct from an unavailable or incomplete release.
+// A transient error must not erase an update that the tray already found.
+struct UpdateCheck {
+    candidate: Option<Update> = .None
+    failed: bool = false
+}
+
+fn check_code(result: UpdateCheck) -> u8 {
+    if result.failed { return 12 }
+    if result.candidate.is_some() { return 10 }
+    0
+}
+
+fn release(json: str, installed: str, asset: str) -> UpdateCheck {
     try {
         let meta = std.json.Value.parse(json)?
-        if (meta.get("draft")?.as_bool() ?? true) || (meta.get("prerelease")?.as_bool() ?? true) { return .None }
+        if (meta.get("draft")?.as_bool() ?? true) || (meta.get("prerelease")?.as_bool() ?? true) { return UpdateCheck { failed: true } }
         let tag = field_str(meta, "tag_name")
-        if !tag.starts_with("v") { return .None }
+        if !tag.starts_with("v") { return UpdateCheck { failed: true } }
         let version = tag[1..tag.len()].clone()
-        let .Some(current) = version_number(installed) else { return .None }
-        if (version_number(version) ?? 0) <= current { return .None }
+        let .Some(current) = version_number(installed) else { return UpdateCheck { failed: true } }
+        let .Some(latest) = version_number(version) else { return UpdateCheck { failed: true } }
+        if latest <= current { return UpdateCheck {} }
         let assets = meta.get("assets")?
         for i in 0u64..assets.len() {
             let item = assets.at(i)?
             if field_str(item, "name") != asset { continue }
             let size = item.get("size")?.as_u64() ?? 0
             let digest = field_str(item, "digest")
-            if size == 0 || size > 64000000 || !digest.starts_with("sha256:") || digest.len() != 71 { return .None }
+            if size == 0 || size > 64000000 || !digest.starts_with("sha256:") || digest.len() != 71 { return UpdateCheck { failed: true } }
             for j in 7u64..71u64 {
                 let c = digest.byte(j)
-                if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None }
+                if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return UpdateCheck { failed: true } }
             }
             // Construct a fixed origin and filename. Never run a URL or a
             // command supplied by a paired website or release notes.
             let url = "https://github.com/$REPO/releases/download/$tag/$asset"
-            return .Some(Update { version, url, digest, size })
+            return UpdateCheck { candidate: .Some(Update { version, url, digest, size }) }
         }
-        .None
-    } catch { _ => .None }
+        UpdateCheck { failed: true }
+    } catch { _ => UpdateCheck { failed: true } }
 }
 
 fn download_cmd(url: str) -> std.sys.Command needs { std.sys.Env } {
@@ -51,9 +65,9 @@ fn latest_release(repo: str) -> str needs { std.sys.Process, std.sys.Env } {
     } catch { _ => "" }
 }
 
-fn check_update() -> Option<Update> needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn check_update() -> UpdateCheck needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let version = client_version()
-    if version == "0.0.0" { return .None }
+    if version == "0.0.0" { return UpdateCheck { failed: true } }
     let asset = if windows() { "ai-karilaa-windows-x64-setup.exe" } else { "ai-karilaa-macos-arm64.dmg" }
     release(latest_release(REPO), version, asset)
 }
@@ -73,7 +87,8 @@ fn newer_codex(json: str, installed: str) -> bool {
 fn settings_report(home: str, online: bool) -> str needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let client = client_version()
     let codex = codex_version(home)
-    let update = if online && check_update().is_some() { "1" } else { "0" }
+    let status = if online { check_code(check_update()) } else { 0u8 }
+    let update = if status == 10 { "1" } else if status == 12 { "?" } else { "0" }
     let managed = !std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some()
     let install = if managed && (!supported_codex("codex-cli $codex") ||
         (online && newer_codex(latest_release("openai/codex"), codex))) { "1" } else { "0" }
@@ -90,7 +105,7 @@ test "settings offers only stable Codex upgrades" {
     assert !newer_codex("", "0.177.1")
 }
 
-fn verified_download(update: Update, dest: str) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+fn verified_download(update: Update, dest: str) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env } {
     try {
         let cmd = download_cmd(update.url)
         cmd.args.push("--max-filesize")
@@ -100,10 +115,11 @@ fn verified_download(update: Update, dest: str) -> bool needs { std.os.Libc, std
         let _ = std.sys.Process.run(cmd)?
         let bytes = std.bytes.Bytes.new()
         std.os.read_file(dest, mut bytes)?
-        if bytes.len() != update.size { return false }
+        if bytes.len() != update.size { return 14 }
         let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
-        update.digest == "sha256:$hash"
-    } catch { _ => false }
+        if update.digest != "sha256:$hash" { return 14 }
+        0
+    } catch { _ => 13 }
 }
 
 fn windows_update(path: str) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
@@ -147,69 +163,74 @@ fn apple_team(app: str) -> str needs { std.sys.Process } {
     } catch { _ => "" }
 }
 
-fn mac_update(dmg: str, home: str, version: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+// codesign parses an unprefixed requirement as a path. Keep the "=" in
+// the same argument as the expression, including on the staged copy.
+fn signed_app(path: str, team: str) -> bool needs { std.sys.Process } {
+    let requirement = "anchor apple generic and identifier \"app.karilaa.ai.client\" and certificate leaf[subject.OU] = \"$team\""
+    native("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R=$requirement", path.clone()])
+}
+
+fn mac_update(dmg: str, version: str) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
     try {
         let path = std.os.self_path()?
         let app = std.text.strip_suffix(path, "/Contents/Resources/core/ka-client")?
-        if !app.ends_with(".app") || app.starts_with("/Volumes/") || app.contains("/AppTranslocation/") { return false }
+        if !app.ends_with(".app") || app.starts_with("/Volumes/") || app.contains("/AppTranslocation/") { return 15 }
         let team = apple_team(app)
-        if team.is_empty() { return false }
-        let mount = join(home, "update-volume")
+        if team.is_empty() { return 16 }
+        let mount = "$dmg.mount"
         std.sys.Fs.make_dir_all(mount)?
-        if !native("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount.clone(), dmg.clone()]) { return false }
+        defer { let _ = native("/bin/rmdir", [mount.clone()]) }
+        if !native("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount.clone(), dmg.clone()]) { return 17 }
         defer { let _ = native("/usr/bin/hdiutil", ["detach", mount.clone()]) }
         let source = join(mount, "AI KaRiLaA.app")
-        let requirement = "anchor apple generic and identifier \"app.karilaa.ai.client\" and certificate leaf[subject.OU] = \"$team\""
-        if !native("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R", requirement.clone(), source.clone()]) { return false }
-        if !native("/usr/sbin/spctl", ["--assess", "--type", "execute", source.clone()]) { return false }
+        if !signed_app(source, team) || !native("/usr/sbin/spctl", ["--assess", "--type", "execute", source.clone()]) { return 16 }
         let parent = std.path.parent_in(.Posix, app)?
         let create = std.sys.command("/usr/bin/mktemp")
         create.args = ["-d", join(parent, ".karilaa-update.XXXXXXXX")]
-        let stage = std.sys.Process.run(create)?.stdout.trim()
-        if !stage.starts_with(join(parent, ".karilaa-update.")) { return false }
+        let stage = try { std.sys.Process.run(create)?.stdout.trim() } catch { _ => return 18 }
+        if !stage.starts_with(join(parent, ".karilaa-update.")) { return 18 }
         let next = join(stage, "AI KaRiLaA.app")
-        let previous = join(stage, "previous.app")
-        let keep = false
-        defer { if !keep { let _ = native("/bin/rm", ["-rf", stage.clone()]) } }
-        if !native("/usr/bin/ditto", [source.clone(), next.clone()]) { return false }
-        if !native("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R", requirement.clone(), next.clone()]) { return false }
-        if std.sys.Fs.read_text(join(next, "Contents/Resources/core/VERSION"))?.trim() != version { return false }
-        std.os.rename(app, previous)?
-        try { std.os.rename(next, app)? } catch { _ => {
-            keep = true
-            try { std.os.rename(previous, app)?; keep = false } catch { _ => () }
-            return false
-        } }
-        true
-    } catch { _ => false }
+        defer { let _ = native("/bin/rm", ["-rf", stage.clone()]) }
+        if !native("/usr/bin/ditto", [source.clone(), next.clone()]) { return 19 }
+        if !signed_app(next, team) { return 16 }
+        if std.sys.Fs.read_text(join(next, "Contents/Resources/core/VERSION"))?.trim() != version { return 21 }
+        // Both bundles are on the same volume. A failed swap leaves the
+        // running app in place and cleanup removes just the staged copy.
+        try { std.os.exchange(app, next)? } catch { _ => return 20 }
+        0
+    } catch { _ => 21 }
 }
 
-fn perform_update(home: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
-    let .Some(update) = check_update() else { return false }
+fn perform_update(home: str) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let result = check_update()
+    if result.failed { return 12 }
+    let .Some(update) = result.candidate else { return 11 }
     try {
         let suffix = std.enc.hex_str(std.sys.Random.bytes(12)?.view_of())
         let ext = if windows() { "exe" } else { "dmg" }
         let path = join(home, "update-$suffix.$ext")
         defer std.os.unlink_quiet(path)
-        if !verified_download(update, path) { return false }
+        let status = verified_download(update, path)
+        if status != 0 { return status }
         if windows() {
-            if !windows_update(path) { return false }
+            if !windows_update(path) { return 16 }
             std.os.rename(path, join(home, "client-update.exe"))?
-            return true
+            return 0
         }
-        if std.os.target() is .MacOs { return mac_update(path, home, update.version) }
-        false
-    } catch { _ => false }
+        if std.os.target() is .MacOs { return mac_update(path, update.version) }
+        21
+    } catch { _ => 18 }
 }
 
 test "only newer stable releases from the pinned repository qualify" {
     let digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     let json = "{\"tag_name\":\"v0.0.10\",\"prerelease\":false,\"draft\":false,\"assets\":[{\"name\":\"win.exe\",\"size\":8,\"digest\":\"$digest\"}]}"
-    assert release(json, "0.0.2", "win.exe").is_some()
-    assert !release(json, "0.0.10", "win.exe").is_some()
-    assert !release(json, "1.0.0", "win.exe").is_some()
-    assert !release(json, "0.0.2", "other.exe").is_some()
-    assert !release(json.replace("v0.0.10", "v0.0.10/other"), "0.0.2", "win.exe").is_some()
-    assert !release(json.replace("false", "true"), "0.0.2", "win.exe").is_some()
-    assert !release(json.replace("sha256:", "missing"), "0.0.2", "win.exe").is_some()
+    assert check_code(release("", "0.0.2", "win.exe")) == 12
+    assert check_code(release(json, "0.0.2", "win.exe")) == 10
+    assert check_code(release(json, "0.0.10", "win.exe")) == 0
+    assert check_code(release(json, "1.0.0", "win.exe")) == 0
+    assert check_code(release(json, "0.0.2", "other.exe")) == 12
+    assert check_code(release(json.replace("v0.0.10", "v0.0.10/other"), "0.0.2", "win.exe")) == 12
+    assert check_code(release(json.replace("false", "true"), "0.0.2", "win.exe")) == 12
+    assert check_code(release(json.replace("sha256:", "missing"), "0.0.2", "win.exe")) == 12
 }

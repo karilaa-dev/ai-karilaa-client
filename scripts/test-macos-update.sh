@@ -33,6 +33,9 @@ if [[ ${CANDIDATE:-false} == true ]]; then
   # version and the signed main executable as the reference identity.
   echo "Using the candidate worker"
   install -m 755 "$RUNNER_TEMP/candidate/ka-client" "$worker"
+  code=0
+  "$worker" check-update || code=$?
+  [[ $code == 10 ]] || { echo "Expected an available update, received $code"; exit 1; }
 fi
 # A user can start the old tray before a release goes live. Force a fresh
 # watcher here and test the web-triggered update separately in all cases.
@@ -70,6 +73,10 @@ if [[ $result != 0 ]]; then
 fi
 [[ $(cat "$app/Contents/Resources/core/VERSION") == "$latest" ]]
 codesign --verify --strict --deep -R="$requirement" "$app"
+if codesign --verify --strict --deep -R='identifier "app.karilaa.ai.different"' "$app" 2>/dev/null; then
+  echo "Unexpected success for an incorrect application identity"
+  exit 1
+fi
 spctl --assess --type execute "$app"
 "$app/Contents/MacOS/AI KaRiLaA" --verify
 echo "Verified signed update from $INSTALLED to $latest"
