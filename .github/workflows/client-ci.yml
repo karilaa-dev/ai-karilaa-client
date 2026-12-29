@@ -69,6 +69,30 @@ jobs:
       - name: Build Linux installer and verify user service
         if: runner.os == 'Linux'
         run: |
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Only if the
+          # native probe fails, allow them for this runner's pinned test CLI.
+          # No system-wide switch or policy change on installed clients.
+          cli=$(realpath node_modules/@openai/codex-linux-*/vendor/*/bin/codex)
+          probe=$(mktemp -d "$RUNNER_TEMP/auto.XXXXXXXX")
+          mkdir "$probe/.codex"
+          probe_sandbox() {
+            (cd "$probe" && HOME="$probe" CODEX_HOME="$probe/.codex" "$cli" sandbox -- /usr/bin/true)
+          }
+          if ! probe_sandbox; then
+            [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$cli" == "$GITHUB_WORKSPACE"/node_modules/* ]]
+            [[ "$cli" =~ ^[a-zA-Z0-9+_/.@-]+$ ]]
+            [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]
+            cat > "$probe/codex.profile" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile karilaa-codex-ci "$cli" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo -n apparmor_parser -a "$probe/codex.profile"
+            trap 'sudo -n apparmor_parser -R "$probe/codex.profile"' EXIT
+            probe_sandbox
+          fi
           ./scripts/test-platform.sh
           ./scripts/package-linux.sh
           tar -tzf "dist/${{ matrix.package }}" | grep '/core/ka-client$'

@@ -135,7 +135,8 @@ async function checkLinuxAuto(session, folder, send, reply) {
   rpc({ method: "initialized" });
   // App Server omits the sandbox on some metadata requests during Git discovery.
   rpc({ id: 2, method: "fs/getMetadata", params: { path: url(privateFile) } });
-  assert.equal((await receive()).error?.code, -32004, "Outside metadata must be hidden");
+  const outside = await receive();
+  assert.equal(outside.error?.code, -32004, `Outside metadata must be hidden. ${outside.error?.message ?? "Unexpected success"}`);
   rpc({ id: 3, method: "fs/getMetadata", params: { path: url(join(folder, "scope.txt")) } });
   assert.equal((await receive()).result?.isFile, true);
   const scope = { cwd: url(folder), workspaceRoots: [url(folder)] };

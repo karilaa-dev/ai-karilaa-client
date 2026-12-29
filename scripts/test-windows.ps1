@@ -71,16 +71,19 @@ public static class SetupWindow {
 }
 '@
 function Wait-SetupTitle([Diagnostics.Process]$Process, [string]$Title, [int]$Seconds = 45) {
-    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $start = [DateTime]::UtcNow
+    $deadline = $start.AddSeconds($Seconds)
     $installing = $false
     while ([DateTime]::UtcNow -lt $deadline) {
         $Process.Refresh()
         if ($Process.HasExited) { throw "Client exited with $($Process.ExitCode) before opening '$Title'." }
         $current = $Process.MainWindowTitle
         if ($current -eq $Title) { return }
-        if ($current -like 'Check setup · AI KaRiLaA*') { throw "Prerequisite check failed: $current" }
+        if ($current -like 'Check setup · AI KaRiLaA*') { throw "Prerequisite check failed ($current)." }
         if ($current -eq 'Installing Codex · AI KaRiLaA') { $installing = $true }
-        if ($installing -and $current -eq 'Install Codex · AI KaRiLaA') { throw 'Codex installation returned to the install prompt.' }
+        if ($current -eq 'Install Codex · AI KaRiLaA' -and ($installing -or [DateTime]::UtcNow -gt $start.AddSeconds(15))) {
+            throw 'The Codex install prompt is still open after confirmation.'
+        }
         Start-Sleep -Milliseconds 100
     }
     throw "Timed out waiting for '$Title'. Last window title '$current'."
