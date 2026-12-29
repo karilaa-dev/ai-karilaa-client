@@ -43,6 +43,12 @@ Environment=AI_KARILAA_OPTIONS=--disable-auto
 
 Revoke the pairing on the website to remove the computer. Run the installer again to pair it with a fresh code.
 
+## Download a test build
+
+Sign in to GitHub and open a successful `main` push in [Desktop client CI](https://github.com/karilaa-dev/ai-karilaa-client/actions/workflows/client-ci.yml). Under **Artifacts**, choose the Windows x64 setup EXE, Apple Silicon DMG, or Linux archive for your CPU (`x86_64` or `aarch64`). Each is a complete package with the local executor. Follow the platform instructions above.
+
+Test downloads are kept for 14 days. Windows test installers are unsigned. Mac test builds use an ad hoc signature and have no Apple notarization. Use a disposable test computer.
+
 ## Build and test
 
 The runtime is written in [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). Blood libraries provide HTTP, WebSockets, TLS, JSON, process and file handling. The Windows tray and macOS menu bar use Blood's native bindings to the OS interfaces. The installer packages upstream Codex 0.180.0 and its platform helpers. Bun fetches that dependency at build time. No Bun runtime is needed on a user's computer.

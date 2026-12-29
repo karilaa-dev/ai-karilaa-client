@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      upload_artifacts:
+        description: Upload installable test builds
+        type: boolean
+        default: true
   workflow_call:
 permissions:
   contents: read
@@ -15,7 +20,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - os: windows-2025
+            package: ai-karilaa-windows-x64-setup.exe
+          - os: macos-15
+            package: ai-karilaa-macos-arm64.dmg
+          - os: ubuntu-24.04
+            package: ai-karilaa-linux-x86_64.tar.gz
+          - os: ubuntu-24.04-arm
+            package: ai-karilaa-linux-aarch64.tar.gz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -27,31 +40,27 @@ jobs:
       - uses: ./.github/actions/client-setup
       - name: Build the Windows installer and tray
         if: runner.os == 'Windows'
-        run: |
-          ./scripts/package-windows.ps1 -StageOnly "$env:RUNNER_TEMP\stage"
-          ./scripts/package-windows.ps1 -PackOnly "$env:RUNNER_TEMP\stage"
-      - name: Keep the test executable for the Win11 Devbox
-        if: runner.os == 'Windows' && github.event_name == 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-test
-          path: |
-            ${{ runner.temp }}/stage/app/core/ka-client.exe
-            ${{ runner.temp }}/stage/app/AI KaRiLaA.exe
-            ${{ runner.temp }}/stage/app/logo.ico
-          retention-days: 2
-          if-no-files-found: error
+        run: ./scripts/package-windows.ps1
       - name: Verify installation, setup and uninstall
         if: runner.os == 'Windows'
-        run: ./scripts/test-windows.ps1
+        run: ./scripts/test-windows.ps1 -Installer "dist/${{ matrix.package }}"
       - name: Build the macOS client
         if: runner.os == 'macOS'
         run: |
           ./scripts/package-macos.sh
-          hdiutil verify dist/*.dmg
+          hdiutil verify "dist/${{ matrix.package }}"
       - name: Build Linux installer and verify user service
         if: runner.os == 'Linux'
         run: |
           ./scripts/test-platform.sh
           ./scripts/package-linux.sh
-          tar -tzf dist/*.tar.gz | grep '/core/ka-client$'
+          tar -tzf "dist/${{ matrix.package }}" | grep '/core/ka-client$'
+      # Release builds run these checks separately before signing and publishing.
+      - name: Upload tested installer
+        if: github.event_name == 'push' || inputs.upload_artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/${{ matrix.package }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
