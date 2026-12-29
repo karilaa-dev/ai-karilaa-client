@@ -180,23 +180,22 @@ jobs:
           [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
           [[ -z $(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[] | .ref') ]]
           cat > notes.md <<'NOTES'
-          **Windows setup** now recognizes Codex when PowerShell fails to create the command link after installation. If setup stopped with error 47, reopen AI KaRiLaA or choose **Check again**. The app checks the installed version and execution support before continuing.
+          **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read your files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
 
-          **Codex installation and updates** show the current step and version as soon as it is available. Failed installs include troubleshooting advice. On Windows, use **Copy details** to share the error without sending private file paths or raw logs.
+          ### What’s new
+
+          - **Windows and Mac setup** now has two steps. **Preparation** checks your tools. **Connect** lets you choose your website and folder, then approve the request in your browser. Prefer a code? Choose **Use a code** to type, paste or edit the K2 code from **Settings → Computers**.
+          - **Windows Codex installation** defaults to **Just me**, using OpenAI’s official installer for your account. **All users** installs `OpenAI.Codex` system-wide through Microsoft WinGet and requires administrator approval. If you previously saw error 47, choose **Check again** first.
+          - **One website at a time.** Open **Settings → Connection → Disconnect…** before linking another site. Disconnecting keeps your files, chat history and app preferences. If the old site is offline, remove its entry in **Settings → Computers** when it is reachable.
+          - **Full access** is an app-wide permission under **Settings → General**. The warning now appears in the same window. Full access is off by default. Your choice carries over when you change websites. New chats still start in **Auto**.
+
+          ### Install or update
+
+          Use the Windows x64 installer, macOS Apple Silicon disk image or Linux archive for your processor. Windows builds are signed and timestamped. The macOS app and disk image are signed and notarized. Check your download against `SHA256SUMS`.
 
           **Mac users on v0.0.6 or earlier need one manual install.** Quit AI KaRiLaA, open the disk image and replace AI KaRiLaA in Applications. Reopen the app to keep using your pairing and settings. On v0.0.7 or later, choose **Check for Updates…** from the menu bar.
 
-          **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
-
-          Download the Windows x64 installer, macOS Apple Silicon disk image, or Linux archive for your processor. Windows builds are signed and timestamped. The macOS app and disk image are signed and notarized. Verify your download against `SHA256SUMS`.
-
-          **Connect through your browser.** Choose the website and default folder in setup. Open the website from the app and approve the request there. The app receives an encrypted callback over HTTPS. Approve only a request you started on this computer. The request expires in three minutes.
-
-          **Use a code** is available in setup if you cannot use a browser on the computer. Copy the full K2 code from Settings → Computers on the same website. Legacy pairing and bearer-token connections have been removed. Use a website running the updated server.
-
-          Open **Settings → Updates** in the app to check the installed versions of AI KaRiLaA and the official Codex CLI. You can also request updates from **Settings → Computers** on the website while the computer is idle. Full access is off by default.
-
-          On Linux, run `curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash` as your regular user. The installer detects x86-64 or ARM64 and verifies the archive. Use `ai-karilaa status`, `ai-karilaa update` or `ai-karilaa codex update`. Run `ai-karilaa pair` to connect again.
+          **The Linux installer** detects x86-64 or ARM64 and verifies the archive. Run `curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash` as your regular user. Use `ai-karilaa update` for an existing installation. To switch websites, run `ai-karilaa disconnect` followed by `ai-karilaa pair`. Check Full access with `ai-karilaa status` and change it with `ai-karilaa access`.
 
           Open **Settings → Computers → Add new computer** on the website to pair. See the [setup guide](https://github.com/karilaa-dev/ai-karilaa-client#connect-a-computer) for platform instructions.
           NOTES

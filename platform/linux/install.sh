@@ -107,8 +107,10 @@ if ! "$stage/new/core/ka-client" check 2>/dev/null; then
 fi
 
 if [[ $update == no ]]; then
+  # Setup must show any existing app-wide permission before linking a site.
+  if [[ -f "$target/access.env" ]]; then install -m 600 "$target/access.env" "$stage/new/access.env"; fi
   AI_KARILAA_LANGUAGE=$language "$stage/new/ai-karilaa" setup
-  files+=(access.env)
+  if [[ ! -e "$target/access.env" ]]; then files+=(access.env); fi
   if systemctl --user is-enabled --quiet "$unit"; then enabled=yes; fi
 elif "$stage/new/core/ka-client" status; then
   : # This pairing is compatible with the new client.
@@ -117,8 +119,10 @@ else
   # leaves the current installation running.
   [[ $? == 42 && $automated == no ]] || exit 1
   needs_pairing=yes
-  install -m 600 /dev/null "$stage/new/access.env"
-  files+=(access.env)
+  if [[ ! -e "$target/access.env" ]]; then
+    install -m 600 /dev/null "$stage/new/access.env"
+    files+=(access.env)
+  fi
 fi
 
 # Compatible updates leave connection.json, the selected folder and access.env
@@ -150,5 +154,5 @@ if [[ $automated == no ]]; then
     say 'Connect this computer with' 'Подключите компьютер с помощью' 'Підключіть комп’ютер за допомогою'
     printf ' ai-karilaa pair\n'
   fi
-  printf 'ai-karilaa status\nai-karilaa access\nai-karilaa update\nai-karilaa stop\n'
+  printf 'ai-karilaa status\nai-karilaa disconnect\nai-karilaa access\nai-karilaa update\nai-karilaa stop\n'
 fi

@@ -1,21 +1,26 @@
 namespace karilaa
 
 
+fn dial_client(cfg: Config, challenge: str, timeout: u64) -> http.WsConn
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { http.WsConnError } {
+    let headers: Vec<(str, str)> = [("X-Client-Protocol", "2"), ("X-Device-Key", cfg.Peer.clone()),
+        ("X-Device-Nonce", challenge.clone())]
+    let url = "ws${cfg.Origin[4..cfg.Origin.len()]}/api/device/live"
+    let local = loopback(cfg.Origin)
+    let dial = http.WsDialConfig { allow_private_ips: local, allow_insecure: local, connect_timeout_ms: timeout,
+        client: http.WsClientConfig { max_frame_bytes: 22369644, max_message_bytes: 22369644 } }
+    http.WsConn.connect(url, headers, .None, dial)?
+}
+
 fn connect(home: str, cfg: Config, full: bool, tray: bool, mut maintenance: u8) -> bool
     needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
     let challenge = try { std.enc.base64_str(std.sys.Random.bytes(32)?.view_of(), .Standard) } catch { _ => return false }
-    let headers: Vec<(str, str)> = [("X-Client-Protocol", "2"), ("X-Device-Key", cfg.Peer.clone()),
-        ("X-Device-Nonce", challenge.clone())]
     let caps = capabilities(home, full, tray)
     if windows() && caps.sandbox != "mxc" && caps.sandbox != "elevated" { return false }
-    let url = "ws${cfg.Origin[4..cfg.Origin.len()]}/api/device/live"
-    let local = loopback(cfg.Origin)
-    let dial = http.WsDialConfig { allow_private_ips: local, allow_insecure: local, connect_timeout_ms: 20000,
-        client: http.WsClientConfig { max_frame_bytes: 22369644, max_message_bytes: 22369644 } }
-    let conn = try { http.WsConn.connect(url, headers, .None, dial)? } catch {
-        _ => return false,
-    }
-    let .Some(link) = handshake(cfg, challenge, mut conn) else { conn.abort(); return false }
+    let conn = try { dial_client(cfg, challenge, 20000)? } catch { _ => return false }
+    let until = http.read_deadline(std.sys.Clock.now(), 10000)
+    let .Some(link) = handshake(cfg, challenge, mut conn, until) else { conn.abort(); return false }
+    if !paired_with(home, cfg) { conn.abort(); return true }
     if !send_frame(mut conn, mut link, std.json.encode(caps)) { conn.abort(); return false }
     let children = Vec.new<Executor>()
     let files = Vec.new<Upload>()
@@ -96,6 +101,7 @@ fn serve(home: str, cfg: Config, caps: Capabilities, tray: bool, mut maintenance
     defer std.mem.volatile_zero(mut secret)
     let sessions = Set.new<str>()
     let last = std.sys.Clock.now()
+    let checked = last
     let busy = false
     let file_until = 0u64
     defer { if tray { signal_activity(false) } }
@@ -107,6 +113,10 @@ fn serve(home: str, cfg: Config, caps: Capabilities, tray: bool, mut maintenance
             if !fail_child(id, "closed", mut link, mut sessions, mut children, mut conn) { return false }
         }
         let now = std.sys.Clock.now()
+        if now >= http.read_deadline(checked, 1000) {
+            if !paired_with(home, cfg) { return true }
+            checked = now
+        }
         let active = !children.is_empty() || !files.is_empty() || now < file_until
         if tray && active != busy {
             busy = active
@@ -127,7 +137,7 @@ fn serve(home: str, cfg: Config, caps: Capabilities, tray: bool, mut maintenance
             .Message(.Text(frame)) => {
                 let .Some(raw) = open_frame(mut link.inbound, frame) else { return false }
                 let req = try { std.json.decode<Request>(raw)? } catch { _ => { std.sys.Stdio.eprintln("Malformed request"); return false } }
-                if req.action == "revoke" { return true }
+                if req.action == "revoke" || (req.action != "packet" && !paired_with(home, cfg)) { return true }
                 if !valid_id(req.id) || (!req.session.is_empty() && !valid_id(req.session)) { std.sys.Stdio.eprintln("Invalid request identifier"); return false }
                 if req.action == "packet" {
                     let error = input(mut children, req.id, raw)

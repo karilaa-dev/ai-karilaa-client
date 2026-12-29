@@ -1,0 +1,67 @@
+namespace panel
+
+fn warning(s: State, mut v: ui.View<Msg>, background: ui.StyleId) {
+    let p = palette(s)
+    let lang = s.lang
+    let full = s.warning == .Full
+    let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let badge = v.style(ui.Style { corners: .Circle, bg: .Some(p.caution) })
+    let icon = v.style(ui.Style { color: .Some(p.warning), font: ui.Font.sized(25.0, ui.FACE_SEMIBOLD) })
+    let card = settings_card(s, mut v)
+    v.col("warning", ui.Box { h: .Fill, align: .Center, justify: .Center, style: background }) { mut v =>
+        v.col("dialog", ui.Box { w: .Fixed(532.0), style: card, gap: 15.0, pad: ui.Insets.all(28.0) }) { mut v =>
+            v.row("icon", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), style: badge, align: .Center, justify: .Center }) { mut v =>
+                v.text("mark", "!", icon)
+            }
+            let heading = if full { tr(lang, "Enable Full access?", "Включить полный доступ?", "Увімкнути повний доступ?") }
+                else { tr(lang, "Disconnect this computer?", "Отключить компьютер?", "Від’єднати комп’ютер?") }
+            v.text_box("title", heading, .Fill, .Hug, title)
+            if full {
+                v.text_box("warning", tr(lang,
+                    "Full access lets chats run commands outside the Codex sandbox. The website can read, change or delete any file your account can access and use your network.",
+                    "В этом режиме команды выполняются вне песочницы Codex. Сайт сможет читать, изменять и удалять любые доступные вам файлы и использовать сеть.",
+                    "У цьому режимі команди виконуються поза пісочницею Codex. Сайт зможе читати, змінювати й видаляти усі доступні вам файли та використовувати мережу."), .Fill, .Hug, text)
+                if s.busy {
+                    v.text_box("busy", tr(lang, "Wait for active chats to finish.", "Дождитесь завершения работы в чатах.",
+                        "Дочекайтеся завершення роботи в чатах."), .Fill, .Hug, note)
+                } else if std.os.target() is .MacOs {
+                    v.text_box("disk", tr(lang, "Allow Full Disk Access for AI KaRiLaA in System Settings.",
+                        "Разрешите AI KaRiLaA полный доступ к диску в системных настройках.",
+                        "Дозвольте AI KaRiLaA повний доступ до диска в системних параметрах."), .Fill, .Hug, note)
+                    v.row("mac", ui.Box {}) { mut v =>
+                        button(s, mut v, "privacy", tr(lang, "Open System Settings", "Открыть системные настройки",
+                            "Відкрити системні параметри"), ui.kit.ButtonStyle { kind: .Secondary }, .OpenPrivacy)
+                    }
+                } else {
+                    v.text_box("trust", tr(lang, "Only continue if you trust the website and its owner.",
+                        "Продолжайте, только если доверяете сайту и его владельцу.",
+                        "Продовжуйте, лише якщо довіряєте сайту та його власнику."), .Fill, .Hug, note)
+                }
+            } else {
+                v.text_box("site", s.current_site, .Fill, .Hug, note)
+                v.text_box("message", tr(lang,
+                    "The website will lose access to this computer. You’ll need to approve a new connection to use it again.",
+                    "Сайт потеряет доступ к этому компьютеру. Для повторного подключения потребуется новая привязка.",
+                    "Сайт втратить доступ до цього комп’ютера. Для повторного підключення знадобиться нова прив’язка."), .Fill, .Hug, text)
+                if s.busy {
+                    v.text_box("busy", tr(lang, "Active work will stop.", "Текущие задачи остановятся.",
+                        "Поточні завдання зупиняться."), .Fill, .Hug, text)
+                }
+            }
+            v.row("actions", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { top: 6.0 } }) { mut v =>
+                if full && s.remaining != 0 {
+                    v.text("timer", tr(lang, "Wait ${s.remaining} s", "Подождите ${s.remaining} с",
+                        "Зачекайте ${s.remaining} с"), note)
+                }
+                v.space()
+                button(s, mut v, "cancel", tr(lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle { kind: .Secondary }, .Cancel)
+                let accept = if full { tr(lang, "Enable", "Включить", "Увімкнути") }
+                    else { tr(lang, "Disconnect", "Отключить", "Від’єднати") }
+                button(s, mut v, "accept", accept,
+                    ui.kit.ButtonStyle { kind: .Primary, disabled: full && (s.busy || s.remaining > 0) }, .Accept)
+            }
+        }
+    }
+}

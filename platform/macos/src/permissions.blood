@@ -20,9 +20,8 @@ fn language() -> str needs { Cocoa } {
     "en"
 }
 
-
 // Menu bar apps have no default Edit menu. Route editing actions through
-// AppKit's responder chain, including in the secure pairing field.
+// AppKit's responder chain, including in native folder controls.
 fn editing(app: Obj) needs { Cocoa } {
     let main = Cocoa.autorelease(Cocoa.new_obj(Cocoa.menus()))
     let application = Cocoa.option(main, ns("AI KaRiLaA"), 0, ns(""))
@@ -44,60 +43,8 @@ fn full_title(lang: str) -> str {
     tr(lang, "Enable full access mode", "Включить полный доступ", "Увімкнути повний доступ")
 }
 
-@c_fn("ka_confirm_tick")
-pub fn countdown(_sender: u64, _cmd: u64, timer: Obj) {
-    provide { Cocoa } {
-        let item = Cocoa.timer_info(timer)
-        // NSAlert owns the button tag and uses it for the modal response.
-        // Only advance the expected localized countdown. Fail closed otherwise.
-        let label = string(Cocoa.alternate(item))
-        let current = string(Cocoa.button_title(item))
-        for n in 1u64..6u64 {
-            if current == "$label ($n)" {
-                if n == 1 {
-                    Cocoa.stop(timer)
-                    Cocoa.caption(item, ns(label))
-                    Cocoa.enabled(item, true)
-                } else {
-                    let left = n - 1
-                    Cocoa.caption(item, ns("$label ($left)"))
-                }
-                return
-            }
-        }
-        Cocoa.stop(timer)
-    }
-}
-
-// The local opt-in controls whether the site can request unsandboxed
-// commands. macOS independently decides which protected files they can open.
-fn authorize(app: Obj, target: Obj, lang: str) -> bool needs { Cocoa } {
-    Cocoa.activate(app, true)
-    let alert = Cocoa.new_obj(Cocoa.alerts())
-    defer Cocoa.release(alert)
-    Cocoa.alert_style(alert, 2)
-    Cocoa.title(alert, ns(full_title(lang)))
-    Cocoa.detail(alert, ns(tr(lang,
-        "The website and potentially its owner can run commands outside the Codex sandbox, use the internet and change your files without asking. macOS still protects some folders. To allow those, grant AI KaRiLaA Full Disk Access in System Settings, then reopen the app.",
-        "Сайт и, возможно, его владелец смогут без запроса выполнять команды вне песочницы Codex, использовать интернет и менять файлы. Для защищённых папок разрешите AI KaRiLaA полный доступ к диску в настройках macOS и откройте приложение заново.",
-        "Сайт і, можливо, його власник зможуть без запиту виконувати команди поза пісочницею Codex, користуватися інтернетом і змінювати файли. Для захищених папок надайте AI KaRiLaA повний доступ до диска в параметрах macOS і відкрийте програму знову.")))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
-    let enable = tr(lang, "Enable", "Включить", "Увімкнути")
-    let button = Cocoa.button(alert, ns("$enable (5)"))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Open Settings…", "Настройки…", "Параметри…")))
-    Cocoa.enabled(button, false)
-    Cocoa.set_alt(button, ns(enable))
-    let start = Cocoa.uptime(Cocoa.process(Cocoa.processes()))
-    let timer = Cocoa.timer(Cocoa.timers(), 1.0, target, Cocoa.selector(c"tick:"), button, true)
-    defer Cocoa.stop(timer)
-    Cocoa.add_timer(Cocoa.current_loop(Cocoa.loops()), timer, ns("NSModalPanelRunLoopMode"))
-    loop {
-        let response = Cocoa.modal(alert)
-        if response == 1002 {
-            let url = Cocoa.settings_url(Cocoa.urls(), ns("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"))
-            let _ = Cocoa.open_url(Cocoa.workspace(Cocoa.workspaces()), url)
-            continue
-        }
-        return response == 1001 && Cocoa.uptime(Cocoa.process(Cocoa.processes())) - start >= 5.0
-    }
+// The app-wide switch and macOS access to protected files are independent.
+fn open_privacy() needs { Cocoa } {
+    let url = Cocoa.settings_url(Cocoa.urls(), ns("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"))
+    let _ = Cocoa.open_url(Cocoa.workspace(Cocoa.workspaces()), url)
 }

@@ -6,7 +6,6 @@ struct Install {
     stage: u8 = 0,
     version: str = "",
     failure: u8 = 0,
-    link_failed: bool = false,
 }
 
 fn event(state: Install, record: str) needs { std.sys.Stdio } {
@@ -23,6 +22,11 @@ fn advance(mut state: Install, stage: u8) needs { std.sys.Stdio } {
 
 fn installer_failure(message: str) -> u8 {
     let line = std.text.lower(message)
+    if line.contains("untrusted mount point") || line == "ka:link" { return 76 }
+    if line == "ka:no-winget" { return 77 }
+    if line == "ka:canceled" { return 78 }
+    if line == "ka:machine" { return 79 }
+    if line == "ka:path" { return 80 }
     if line.contains("checksum") || line.contains("sha-256 digest") { return 67 }
     if line.contains("trustfailure") || line.contains("securechannelfailure") || line.contains("certificate") || line.contains("tls") { return 62 }
     if line.contains("timed out") || line.contains("timeout") { return 70 }
@@ -43,6 +47,8 @@ fn installer_failure(message: str) -> u8 {
 
 fn installer_line(mut state: Install, raw: str) needs { std.sys.Stdio } {
     let line = raw.trim()
+    if line == "KA:consent" { advance(mut state, 2); return }
+    if line == "KA:installing" { advance(mut state, 3); return }
     if line == "KA:resolved" { advance(mut state, 2); return }
     if line.starts_with("==> Resolved version: ") {
         let version = try { std.text.strip_prefix(line, "==> Resolved version: ")? } catch { _ => return }
@@ -53,9 +59,8 @@ fn installer_line(mut state: Install, raw: str) needs { std.sys.Stdio } {
         return
     }
     if line.starts_with("==> Downloading Codex CLI") { advance(mut state, 3); return }
-    if line.starts_with("==> Installing standalone") || line.starts_with("==> PATH ") || line == "KA:link" {
+    if line.starts_with("==> Installing standalone") || line.starts_with("==> PATH ") {
         advance(mut state, 4)
-        if line == "KA:link" { state.link_failed = true }
         return
     }
     if line.starts_with("KA:http=") || line.starts_with("curl: (22) ") {
@@ -124,6 +129,9 @@ fn install_script() -> str {
     script.push("if (${d}installer -isnot [string] -or ${d}installer -match '^\\s*<') { Write-Output 'KA:download'; exit 1 }; ")
     script.push("Write-Output 'KA:resolved'; ")
     script.push("Invoke-Expression -Command ${d}installer; ")
+    script.push("${d}path=[Environment]::GetEnvironmentVariable('Path','User'); ")
+    script.push("${d}bin=Join-Path ${d}env:LOCALAPPDATA 'Programs\\OpenAI\\Codex\\bin'; ")
+    script.push("if (!((${d}path -split ';') -contains ${d}bin)) { Write-Output 'KA:path'; exit 1 }; ")
     script.push("} catch { ")
     script.push("Set-StrictMode -Off; ")
     script.push("${d}ex=${d}_.Exception; ")
@@ -132,20 +140,40 @@ fn install_script() -> str {
     script.push("if (${d}ex -is [System.Net.WebException]) { Write-Output ('KA:web='+${d}ex.Status) }; ")
     script.push("if (${d}ex -is [System.UnauthorizedAccessException]) { Write-Output 'KA:denied' }; ")
     script.push("if (${d}ex -is [System.Management.Automation.PSSecurityException]) { Write-Output 'KA:policy' }; ")
-    script.push("Write-Output ${d}ex.Message; ")
+    script.push("while (${d}ex) { Write-Output ${d}ex.Message; if ((${d}ex.HResult -band 65535) -eq 448) { Write-Output 'KA:link' }; ${d}ex=${d}ex.InnerException }; ")
     script.push("exit 1; ")
     script.push("} ")
     script
 }
 
-fn install_codex(home: str, progress: bool) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+fn machine_script() -> str {
+    let d = "$"
+    let script = ""
+    script.push("${d}ErrorActionPreference='Stop'; ${d}ProgressPreference='SilentlyContinue'; ")
+    script.push("try { ")
+    script.push("${d}app=Get-AppxPackage -Name Microsoft.DesktopAppInstaller | Where-Object { ${d}_.PublisherId -eq '8wekyb3d8bbwe' -and ${d}_.SignatureKind -in 'Store','System' } | Select-Object -First 1; ")
+    script.push("${d}wg=Join-Path ${d}app.InstallLocation 'winget.exe'; ")
+    script.push("if (!(Test-Path -LiteralPath ${d}wg -PathType Leaf)) { throw 'missing' } ")
+    script.push("} catch { Write-Output 'KA:no-winget'; exit 1 }; ")
+    script.push("Write-Output 'KA:consent'; ")
+    script.push("try { ")
+    script.push("${d}p=Start-Process -FilePath ${d}wg -Verb RunAs -PassThru -ArgumentList 'install --scope machine --id OpenAI.Codex --exact --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements'; ")
+    script.push("Write-Output 'KA:installing'; ${d}p.WaitForExit(); ")
+    script.push("if (${d}p.ExitCode -ne 0) { Write-Output 'KA:machine'; exit 1 }; ")
+    script.push("${d}path=[Environment]::GetEnvironmentVariable('Path','Machine'); ")
+    script.push("if (!((${d}path -split ';') -contains (Join-Path ${d}env:ProgramFiles 'WinGet\\Links'))) { Write-Output 'KA:path'; exit 1 }; ")
+    script.push("} catch { if (${d}_.Exception.NativeErrorCode -eq 1223 -or ${d}_.Exception.InnerException.NativeErrorCode -eq 1223) { Write-Output 'KA:canceled' } else { Write-Output 'KA:machine' }; exit 1 }")
+    script
+}
+
+fn install_codex(home: str, progress: bool, machine: bool) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
     if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return 45 }
     if !check_shell() { return 44 }
     let state = Install { progress }
     advance(mut state, 1)
     let cmd = std.sys.command(if windows() { powershell() } else { "/bin/sh" })
     if windows() {
-        cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", install_script()]
+        cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", if machine { machine_script() } else { install_script() }]
     } else {
         let fetch = std.sys.command("/usr/bin/curl")
         fetch.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
@@ -165,13 +193,10 @@ fn install_codex(home: str, progress: bool) -> u8 needs { std.sys.Env, std.sys.P
     cmd.env = .Some(installer_env(windows()))
     cmd.cwd = home.clone()
     let status = install_stream(cmd, mut state)
-    // Never mask a failed download or a failed integrity check by accepting an
-    // older CLI. Recovery is limited to PowerShell's second junction failing
-    // after the official installer verified and selected this exact release.
-    if status != 0 && !(windows() && status == 47 && state.link_failed && !state.version.is_empty()) { return status }
+    if status != 0 { return status }
     advance(mut state, 4)
+    let exe = if machine { machine_path() } else { standalone_path() }
     advance(mut state, 5)
-    let exe = if state.link_failed { package_path() } else { standalone_path() }
     if !compatible_release(home, exe, state.version) { return 72 }
     advance(mut state, 6)
     if !save_private(home, "codex.path", exe) { return 48 }
@@ -186,5 +211,10 @@ test "installer errors have distinct remedies" {
     assert installer_failure("Permission denied") == 63
     assert installer_failure("No space left on device") == 65
     assert installer_failure("Cannot replace older standalone install without confirmation") == 68
-    assert installer_failure("KA:link") == 0
+    assert installer_failure("KA:link") == 76
+    assert installer_failure("The path cannot be traversed because it contains an untrusted mount point.") == 76
+    assert installer_failure("KA:no-winget") == 77
+    assert installer_failure("KA:canceled") == 78
+    assert installer_failure("KA:machine") == 79
+    assert installer_failure("KA:path") == 80
 }

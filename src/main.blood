@@ -63,6 +63,16 @@ fn save_private(home: str, name: str, data: str) -> bool needs { std.os.Libc } {
     } catch { _ => false }
 }
 
+fn ensure_codex(home: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    let .Some(exe) = check_codex(home) else {
+        std.sys.Stdio.eprintln("Install or update OpenAI Codex CLI (exec-server required). Windows also requires PowerShell.")
+        return 43
+    }
+    let previous = try { std.sys.Fs.read_text(join(home, "codex.path"))?.trim() } catch { _ => "" }
+    if previous != exe && !save_private(home, "codex.path", exe) { return 1 }
+    0
+}
+
 pub fn main() -> u8 {
     provide { Rename, std.sys.Host, std.os.Libc, http.DnsLookup } {
         let args = std.os.args()
@@ -110,9 +120,12 @@ pub fn main() -> u8 {
             return 1
         }
         if !args.is_empty() && args[0] == "install-codex" {
-            let progress = args.len() == 2 && args[1] == "--progress"
-            if args.len() != 1 && !progress { return 1 }
-            return install_codex(home, progress)
+            let machine = args.len() > 1 && args[1] == "--all-users"
+            if machine && !windows() { return 1 }
+            let count = if machine { 2u64 } else { 1u64 }
+            let progress = args.len() == count + 1 && args[count] == "--progress"
+            if args.len() != count && !progress { return 1 }
+            return install_codex(home, progress, machine)
         }
         if args.len() == 1 && args[0] == "codex-version" {
             let version = codex_version(home)
@@ -120,14 +133,23 @@ pub fn main() -> u8 {
             try { std.sys.Stdio.write_out("$version\n")? } catch { _ => return 1 }
             return 0
         }
-        let .Some(exe) = check_codex(home) else {
-            std.sys.Stdio.eprintln("Install or update OpenAI Codex CLI (exec-server required). Windows also requires PowerShell.")
-            return 43
-        }
-        let previous = try { std.sys.Fs.read_text(join(home, "codex.path"))?.trim() } catch { _ => "" }
-        if previous != exe && !save_private(home, "codex.path", exe) { return 1 }
-        if args.len() == 1 && args[0] == "check" { return 0 }
-        if args.len() == 1 && args[0] == "setup" {
+        if args.len() == 1 && (args[0] == "setup" || args[0] == "disconnect") {
+            // A sibling file lock spans the complete approval round trip. Two
+            // setup processes must never enroll and overwrite each other.
+            let path = join(home, "connection.json")
+            let lock = try { std.sys.Fs.try_lock_path(path)? } catch { _ => return 49 }
+            let .Some(guard) = move lock else {
+                std.sys.Stdio.eprintln(setup_message(75))
+                return 75
+            }
+            defer guard.release()
+            if args[0] == "disconnect" { return disconnect(home, path) }
+            if read_config(home).is_some() {
+                std.sys.Stdio.eprintln(setup_message(75))
+                return 75
+            }
+            let checked = ensure_codex(home)
+            if checked != 0 { return checked }
             let fields = try { std.sys.Stdio.read_all_bytes(16384)?.to_str()?.lines() } catch { _ => return 1 }
             if fields.len() != 4 { return 1 }
             let site = setup_origin(fields[0])
@@ -139,19 +161,24 @@ pub fn main() -> u8 {
                 return status
             }
         }
+        let checked = ensure_codex(home)
+        if checked != 0 { return checked }
+        if args.len() == 1 && args[0] == "check" { return 0 }
         let .Some(cfg) = read_config(home) else { return 42 }
         if args.len() < 1 || (args[0] != "run" && args[0] != "tray") || args.len() > 2 { return 1 }
         if args.len() == 2 && args[1] != "--enable-full-access" { return 1 }
         let delay: i64 = 1
         loop {
+            if !paired_with(home, cfg) { return 42 }
             let maintenance = 0u8
             let revoked = connect(home, cfg, args.len() == 2, args[0] == "tray", mut maintenance)
             if maintenance != 0 { return maintenance }
             if revoked {
                 // Forget the revoked token so the next launch offers setup again.
-                if read_config(home) is .Some(current) && current.Peer == cfg.Peer {
-                    std.os.unlink_quiet(join(home, "connection.json"))
-                }
+                let path = join(home, "connection.json")
+                let lock = try { std.sys.Fs.lock_path(path)? } catch { _ => return 49 }
+                defer lock.release()
+                if paired_with(home, cfg) { std.os.unlink_quiet(path) }
                 return 42
             }
             std.time.sleep(std.time.seconds(delay))

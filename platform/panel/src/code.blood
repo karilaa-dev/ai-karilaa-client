@@ -1,0 +1,32 @@
+namespace panel
+
+// K2 is an ASCII credential. Keep a 1:1 mapping between editable offsets and
+// the mask, so neither the scene nor its accessibility or copy data sees it.
+fn edit_code(mut s: State, change: ui.FieldChange) {
+    let editor = ui.TextField { value: s.code.clone(), selection: s.code_display.selection, rev: s.code_display.rev }
+    if change.text.len() > 4096 { s.failed_paste = true; return }
+    let edited = if change.operation is .Paste {
+        editor.apply_change(ui.FieldChange { operation: .Paste, selection: change.selection,
+            text: change.text.trim(), time_ns: change.time_ns, basis: change.basis })
+    } else { editor.apply_change(change) }
+    if edited is .Pass { return }
+    if editor.value.len() > 4096 { s.failed_paste = true; return }
+    for i in 0u64..editor.value.len() {
+        let c = editor.value.byte(i)
+        if c <= 32 || c > 126 || c == 42 { s.failed_paste = true; return }
+    }
+    s.code = editor.value.clone()
+    s.code_display = ui.TextField { value: std.text.repeat("*", s.code.len()), selection: editor.selection, rev: editor.rev }
+    if !(change.operation is .Select) { s.failed_paste = false; s.pair_error = "" }
+}
+
+fn pasted(mut s: State, text: str) {
+    let value = text.trim()
+    if value.starts_with("K2.") && value.len() <= 4096 && !value.contains("\n") && !value.contains("\r") {
+        s.code_display.select_all()
+        edit_code(mut s, ui.FieldChange { operation: .Paste, selection: s.code_display.selection, text: move value })
+    } else {
+        clear_code(mut s)
+        s.failed_paste = true
+    }
+}

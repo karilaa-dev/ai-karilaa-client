@@ -14,26 +14,35 @@ This protects an established connection against traffic changes at a relay. A re
 
 ## Connect a computer
 
-1. Setup checks for the official [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) version 0.177.1 or newer with `codex exec-server`. If the CLI is missing or outdated, you can approve the official OpenAI installer directly in setup. It runs as your user and may update PATH. AI KaRiLaA checks the result before pairing. You can decline and install Codex yourself. No local AI login is required.
-2. Sign in to the website and choose **Settings → Computers → Add new computer**. Pick your platform and download the installer. You can also use [Releases](https://github.com/karilaa-dev/ai-karilaa-client/releases/latest).
-3. Check the website and choose the default folder. Open the website from setup and approve the request in your signed-in browser. On Linux, press Enter at the pairing prompt to use your browser. The app finishes automatically. You can rename the computer in **Settings → Computers**.
+1. Sign in to the website and choose **Settings → Computers → Add new computer**. Pick your platform and download the installer. You can also use [Releases](https://github.com/karilaa-dev/ai-karilaa-client/releases/latest).
+2. On Windows and Mac, the setup wizard starts with **Preparation**. It checks for the official [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) version 0.177.1 or newer with `codex exec-server`. Install or update Codex if prompted, then choose **Continue**. Linux runs these checks in the terminal. No local OpenAI sign-in is required.
+3. In **Connect**, check the website and choose the default folder. Select **Open website** and approve the request in your browser. On Linux, press Enter at the pairing prompt. If you cannot open a browser on this computer, [use a code](#pairing-help). You can rename the computer in **Settings → Computers**.
 4. Open the **Cloud** menu in a new chat and select your computer. **Default** creates a folder for that chat under your chosen directory. You can also enter an existing absolute folder path on the computer.
 
-**Auto** uses the native Codex sandbox to restrict writes to the selected project and limit networking. **Full access** allows commands to use the network and modify any files your account can change. Both modes run without per-command approval. Full access is off until you enable it locally. To use it for a new chat, click **Auto** beside the attachment button, choose **Full access** and read the warning. For a Windows or Mac computer, the website waits five seconds the first time you confirm in this browser. Linux has no countdown. Each new Full access chat still requires confirmation.
+**Auto** is the default for each new chat. The native Codex sandbox restricts writes to the selected project and limits networking. **Full access** allows commands to use the network and modify any files your account can change. Both modes run without per-command approval.
+
+**Full access is an app-wide permission.** It is off by default. Your choice carries over when you disconnect or change websites. On Windows or Mac, open **Settings → General → Allow Full access mode** from the tray or menu bar. Wait for active chats to finish, read the warning in the same window and choose **Enable** after five seconds. On Linux, run `ai-karilaa access` and confirm the warning.
+
+To use Full access in a new chat, click **Auto** beside the attachment button and choose **Full access**. The website asks for confirmation for each new Full access chat. For a Windows or Mac computer, the website waits five seconds the first time you confirm in this browser. Linux has no countdown.
 
 At startup the client checks the installed CLI. It checks the previously selected executable, PATH and common installation locations. To specify another executable, set `AI_KARILAA_CODEX` to an absolute path in the launching environment. Windows requires a native executable. The worker honors an explicit `CODEX_HOME`. Keep Codex up to date. The execution protocol can change between versions.
 
 ### Windows 11 x64
 
-Run `ai-karilaa-windows-x64-setup.exe` as your regular user. The app opens automatically after installation. On **This PC**, check Windows PowerShell and choose **Install Codex** or **Update Codex** if prompted. The app uses OpenAI’s installer for your Windows account. When both tools show **Ready**, choose **Continue** to connect to your website. The default folder is **Documents\AI KaRiLaA**. Setup tests the Codex sandbox. If the first check fails, it asks before using the alternative Windows sandbox, which may need administrator approval. Setup stops if neither works.
+Run `ai-karilaa-windows-x64-setup.exe` as your regular user. The app opens automatically and checks Windows PowerShell and Codex. If you need Codex, choose who to install it for before selecting **Install Codex** or **Update Codex**.
 
-During installation, the app shows the current step, elapsed time and Codex version when available. If setup fails, select **Copy details** to share the error codes without sending file paths or raw installer logs. If PowerShell could not create the Codex link on PATH, choose **Check again**. AI KaRiLaA can use the verified standalone executable directly even if a separate terminal cannot find `codex`.
+- **Just me** is the default. OpenAI’s official installer installs Codex for your Windows account and updates your user PATH.
+- **All users** uses Microsoft WinGet to install the `OpenAI.Codex` package system-wide. You need WinGet and administrator approval. AI KaRiLaA and its connection still belong to your account.
+
+The wizard shows the current step, elapsed time and Codex version when available. If you previously saw error 47, choose **Check again** to look for a working installation before retrying. **Copy details** copies the error codes without file paths or raw installer logs.
+
+When both tools show **Ready**, choose **Continue**. The default folder is `Documents\AI KaRiLaA`. Setup tests the Codex sandbox. If the first check fails, it asks before using the alternative Windows sandbox, which may need administrator approval. Setup stops if neither works.
 
 ### macOS 15 or later on Apple Silicon
 
-Open `ai-karilaa-macos-arm64.dmg`, drag **AI KaRiLaA** to Applications and launch it. The default folder is **Documents/AI KaRiLaA**. Use ⌘V or Ctrl+V to paste your pairing code. To enable Full access during setup or later, read the timed warning and click **Enable**. macOS still controls which files your account can access. For protected files, choose **Open Settings** and grant AI KaRiLaA **Full Disk Access**, then reopen the app if prompted. The client no longer probes the macOS privacy database.
+Open `ai-karilaa-macos-arm64.dmg`, drag **AI KaRiLaA** to Applications and launch it. The default folder is `Documents/AI KaRiLaA`. If you enable Full access, choose **Open System Settings** in the warning and grant AI KaRiLaA **Full Disk Access**. Reopen the app if macOS asks you to. macOS still controls which files your account can access.
 
-On both desktop platforms, **Auto start** controls launch at login. **Enable full access mode** controls whether the website can start Full access chats. Changing this setting disconnects active commands. A dot on the icon indicates an active chat session or file transfer. **Close** disconnects the computer and stops its worker. Use **Settings → Computers** on the website to revoke the pairing. Relaunch the app after revocation to pair again.
+On both desktop platforms, **Auto start** controls launch at login. A dot on the icon indicates an active chat session or file transfer. **Close** stops the worker and keeps your pairing for the next launch. To remove the pairing, [disconnect the website](#disconnect-or-change-websites).
 
 ### Linux x86-64 and ARM64
 
@@ -51,26 +60,36 @@ Allow registration with sudo to install the shared `/usr/local/bin/ai-karilaa` c
 
 | Command | What it does |
 | --- | --- |
-| `ai-karilaa status` | Show the client and Codex versions, pairing, service and local Full access state. |
+| `ai-karilaa status` | Show the linked website, client and Codex versions, service status and Full access setting. |
 | `ai-karilaa start`, `stop` or `restart` | Manage the systemd user service. |
-| `ai-karilaa access` | Toggle Full access locally and restart the client. |
-| `ai-karilaa pair` | Open the browser or use a one-time code. A new pairing resets Full access to off. |
+| `ai-karilaa access` | Toggle Full access for the app and restart the client if running. |
+| `ai-karilaa disconnect` | Stop and disable the service and remove the current pairing. |
+| `ai-karilaa pair` | Connect through your browser or a one-time code and enable the service at login. |
 | `ai-karilaa update --check` | Check for a newer client release. |
 | `ai-karilaa update` | Install the latest stable client after confirmation. |
 | `ai-karilaa codex version` | Show which version of Codex the client uses. |
 | `ai-karilaa codex update` | Install or update the official Codex CLI and restart the client if running. |
 
-Revoke the pairing on the website to remove the computer.
-
 ### Pairing help
 
-If the browser cannot open, you are using a headless machine or the request expires, choose **Use a code**. Open **Settings → Computers → Add new computer** on the same site and copy a fresh code beginning with `K2.`. Paste the full code into setup. Requesting another code replaces the previous one. Codes expire after ten minutes or a server restart. Keep setup links and codes private.
+If the browser cannot open or the request expires, choose **Use a code**. On the same website, open **Settings → Computers → Add new computer** and request a fresh code beginning with `K2.`. On Windows and Mac, type or paste the full code into the editable field, correct it if needed and choose **Connect**. On Linux, enter the code at the terminal prompt.
+
+Requesting another code replaces the previous one. Codes expire after ten minutes or a server restart. Keep setup links and codes private.
 
 Connecting to a public website does not require local network discovery or Full access. On macOS, setup reads the computer name locally. If the default folder is inaccessible, select another writable folder.
 
+## Disconnect or change websites
+
+Each client can connect to one website at a time. Disconnect first to change the website, account or default folder. Wait for running tasks to finish.
+
+- **Windows and Mac** — Open **Settings → Connection** from the tray or menu bar. Check the current website and folder, select **Disconnect…**, then confirm. Follow setup to pair again.
+- **Linux** — Check the linked site with `ai-karilaa status`. Run `ai-karilaa disconnect`, then `ai-karilaa pair` to connect again.
+
+Disconnecting removes the saved connection from this computer. When the website receives the disconnect request, it removes the device and pauses its chat schedules. Your files, chat history, Codex installation and app preferences stay in place. **Check the Full access setting before connecting to a different website.** If the old site is unreachable, the app still disconnects locally. Remove the old entry in **Settings → Computers** on that site when it is available again. You can also revoke a pairing from that page.
+
 ## Settings and updates
 
-On Windows and macOS, open **Settings** from the tray or menu bar. **General** controls launch at login and Full access. **Connection** lets you change the website or default folder through a fresh pairing. **Updates** shows both installed versions and lets you install or update Codex and update AI KaRiLaA when the computer is idle.
+On Windows and Mac, open **Settings** from the tray or menu bar. **General** controls launch at login and Full access. **Connection** shows the paired website and folder. **Updates** shows both installed versions and lets you install or update Codex and update AI KaRiLaA when the computer is idle.
 
 You can run several chats at once on the same computer. Choose **Default** to give each new chat its own folder. If you deliberately choose the same project folder in two chats, both can modify the same files.
 
@@ -80,7 +99,7 @@ You can run several chats at once on the same computer. Choose **Default** to gi
 
 Windows and Mac check for a stable release at startup and every ten minutes. After a failed check they retry in one minute. On Mac, choose **Check for Updates…** from the menu bar to refresh immediately. Installation stays disabled while current or busy. The updater verifies the download digest and signing identity before replacing a signed installation. On a Mac the Applications folder must be writable.
 
-On Linux, use `ai-karilaa update`. Run `ai-karilaa pair` if you need to reconnect.
+On Linux, use `ai-karilaa update` for the client or `ai-karilaa codex update` for the CLI. Updating keeps the existing pairing and Full access setting.
 
 ## Download a test build
 
@@ -92,7 +111,7 @@ Test downloads are kept for 14 days. Windows test installers are unsigned. Mac t
 
 The runtime is written in [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). Blood libraries provide HTTP, WebSockets, TLS, JSON, process and file handling. Windows and macOS share the Blood UI setup and settings panel in `platform/panel`. The tray and menu bar use native bindings. CI uses Bun to fetch a pinned official Codex CLI for tests only. The release packages use the existing local Codex installation.
 
-Install the pinned Blood toolchain, a compatible Clang. In the repository root, run these checks.
+Install the pinned Blood toolchain and a compatible Clang compiler. In the repository root, run these checks.
 
 ```sh
 blood pkg fetch

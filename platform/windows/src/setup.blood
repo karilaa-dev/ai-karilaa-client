@@ -128,45 +128,34 @@ fn pairing_error(lang: str, status: u8) -> str {
         60 => tr(lang, "The server rejected the request format (415). Check that the website supports this client version.",
             "Сервер отклонил формат запроса (415). Проверьте, поддерживает ли сайт эту версию клиента.",
             "Сервер відхилив формат запиту (415). Перевірте, чи підтримує сайт цю версію клієнта."),
+        75 => tr(lang, "Disconnect from the current website before connecting to another.",
+            "Сначала отключитесь от текущего сайта.", "Спочатку від’єднайтеся від поточного сайту."),
         _ => tr(lang, "Pairing failed. Reopen AI KaRiLaA and try again.",
             "Не удалось подключиться. Перезапустите AI KaRiLaA и повторите попытку.",
             "Не вдалося підключитися. Перезапустіть AI KaRiLaA і спробуйте ще раз."),
     }
 }
 
-fn confirm_full(lang: str) -> bool needs { Win, std.sys.Clock } {
-    let w = Win.create(0x10000, wide("STATIC"), wide("AI KaRiLaA"), 0x00ca0000, -2147483648, 0, 495, 220, 0, 0, 0, 0)
-    if w == 0 { return false }
-    defer { let _ = Win.destroy(w) }
-    let _ = Win.proc(w, -4, Win.callback().raw())
-    let _ = field(w, "STATIC", tr(lang,
-        "Full access lets the website run commands outside the Codex sandbox, read private files, change or delete data anywhere your account can, and access the network.",
-        "Полный доступ позволяет сайту выполнять команды вне песочницы Codex, читать личные файлы, изменять и удалять данные с вашими правами и использовать сеть.",
-        "Повний доступ дозволяє сайту виконувати команди поза пісочницею Codex, читати особисті файли, змінювати й видаляти дані з вашими правами та використовувати мережу."), 0, 0, 18, 18, 438, 96)
-    let cancel = field(w, "BUTTON", tr(lang, "Cancel", "Отмена", "Скасувати"), 3, 0x10001, 138, 121, 126, 32)
-    let title = tr(lang, "Enable", "Включить", "Увімкнути")
-    let button = field(w, "BUTTON", title, 1, 0x10000, 274, 121, 176, 32)
-    let _ = Win.enable(button, 0)
-    let _ = Win.show(w, 5)
-    let _ = Win.focus(cancel)
-    let end = Win.ticks() + 5000
-    let last = 6u64
-    loop {
-        let now = Win.ticks()
-        let left = if now < end { (end-now+999)/1000 } else { 0u64 }
-        if left != last {
-            let _ = Win.set(button, wide(if left == 0 { title.clone() } else { "$title ($left)" }))
-            if left == 0 { let _ = Win.enable(button, 1) }
-            last = left
+fn disconnect(mut d: Desktop) -> bool needs { std.sys.Process, Win } {
+    let lang = d.model.lang.clone()
+    let response = try { std.sys.Process.run(core(d.base, "disconnect"))?.stdout.trim() } catch {
+        _ => {
+            let _ = Win.alert(owner(d.owner), wide(tr(lang, "Couldn’t disconnect this PC. Try again.",
+                "Не удалось отключить компьютер. Повторите попытку.",
+                "Не вдалося від’єднати комп’ютер. Спробуйте ще раз.")), wide("AI KaRiLaA"), 48)
+            return false
         }
-        let action = poll(w, true)
-        if action == 2 || action == 3 { return false }
-        if action == 1 && left == 0 { return true }
-        std.time.sleep(std.time.millis(40))
     }
+    if response == "offline" {
+        let _ = Win.alert(owner(d.owner), wide(tr(lang,
+            "This PC is disconnected. Remove it from Settings → Computers on the previous website when it’s reachable.",
+            "Компьютер отключён. Когда прежний сайт будет доступен, удалите компьютер в разделе «Настройки → Компьютеры».",
+            "Комп’ютер від’єднано. Коли попередній сайт буде доступний, вилучіть комп’ютер у розділі «Налаштування → Комп’ютери».")), wide("AI KaRiLaA"), 64)
+    }
+    true
 }
 
-fn sandbox(mut d: Desktop) -> bool needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn sandbox(mut d: Desktop) -> Result needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let lang = d.model.lang.clone()
     let label = tr(lang, "Checking the Codex sandbox…", "Проверка песочницы Codex…", "Перевірка пісочниці Codex…")
     for mode in ["mxc", "elevated"] {
@@ -174,37 +163,37 @@ fn sandbox(mut d: Desktop) -> bool needs { ui.WindowHost, Win, std.sys.Process, 
             "MXC is unavailable. Codex may need administrator permission to create restricted users and firewall rules. Continue?",
             "MXC недоступна. Для создания ограниченных учётных записей и правил брандмауэра Codex может запросить права администратора. Продолжить?",
             "MXC недоступна. Для створення обмежених облікових записів і правил брандмауера Codex може запитати права адміністратора. Продовжити?")),
-            wide("AI KaRiLaA"), 0x124) != 6 { return false }
+            wide("AI KaRiLaA"), 0x124) != 6 { return .Cancel }
         let cmd = core(d.base, "probe")
         cmd.args.push(mode.clone())
         let result = dialog_task(mut d, cmd, "", false, label)
-        if result is .Cancel { return false }
-        if result is .Exit(0) { return true }
+        if result is .Cancel { return .Cancel }
+        if result is .Exit(0) { return result }
+        // An uninstalled CLI is a setup problem. A request to elevate
+        // permissions would be misleading and cannot fix this condition.
+        if mode == "mxc" && !invoke(core(d.base, "check")) { return .Exit(43) }
     }
     let _ = Win.alert(owner(d.owner), wide(tr(lang, "The Codex sandbox could not start. Check your system policy.",
         "Не удалось запустить песочницу Codex. Проверьте системные политики.",
         "Не вдалося запустити пісочницю Codex. Перевірте системні політики.")), wide("AI KaRiLaA"), 48)
-    false
+    .Cancel
 }
 
-fn pair(mut d: Desktop) -> bool needs { ui.WindowHost, Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+fn pair(mut d: Desktop) -> Result needs { ui.WindowHost, Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let lang = d.model.lang.clone()
     let site = d.model.site.trim()
     let folder = d.model.folder.trim()
     let name = std.sys.Env.var_non_empty("COMPUTERNAME") ?? "Windows PC"
-    if site.is_empty() || folder.is_empty() || !single_line(site) || !single_line(folder) || !single_line(name) { return false }
+    if site.is_empty() || !single_line(site) { return .Exit(44) }
+    if folder.is_empty() || !single_line(folder) { return .Exit(46) }
+    if !single_line(name) { return .Exit(56) }
     let browser = !d.model.manual
-    if !browser && (d.model.code.is_empty() || !single_line(d.model.code)) { return false }
-    let requested = d.model.request_full
-    d.model.request_full = false
-    redraw(mut d)
-    if requested && !confirm_full(lang) { return false }
-    // The worker atomically replaces the site's keys. A crash or cancellation
-    // at that boundary must never carry an earlier site's Full access forward.
-    d.model.full = false
-    if !save_prefs(d) || !sandbox(mut d) { return false }
+    if !browser && (!d.model.code.starts_with("K2.") || !single_line(d.model.code)) { return .Exit(45) }
+    d.model.pair_error = ""
+    let probe = sandbox(mut d)
+    if !(probe is .Exit(0)) { return probe }
     let code = if browser { "" } else { d.model.code.clone() }
-    d.model.code = ""
+    panel.clear_code(mut d.model)
     let cmd = core(d.base, "setup")
     let progress = if browser {
         tr(lang, "Approve this PC in your browser within three minutes.",
@@ -212,22 +201,18 @@ fn pair(mut d: Desktop) -> bool needs { ui.WindowHost, Win, std.sys.Process, std
             "Підтвердьте підключення в браузері протягом трьох хвилин.")
     } else { tr(lang, "Connecting…", "Подключение…", "Підключення…") }
     let result = dialog_task(mut d, cmd, "$site\n$code\n$name\n$folder\n", browser, progress)
-    let .Exit(status) = result else { return false }
-    if status != 0 {
-        let _ = Win.alert(owner(d.owner), wide(pairing_error(lang, status)), wide("AI KaRiLaA"), 48)
-        return false
-    }
-    if requested {
-        d.model.full = true
-        if !save_prefs(d) { d.model.full = false }
-    }
-    true
+    if result is .Cancel && browser { d.model.manual = true }
+    result
+}
+
+fn failed_pair(mut s: panel.State, status: u8) {
+    if status >= 52 && status <= 55 { s.manual = true }
+    s.pair_error = pairing_error(s.lang, status)
 }
 
 fn single_line(value: str) -> bool { !value.contains("\r") && !value.contains("\n") }
 
 fn setup(mut d: Desktop, paired: bool) -> bool needs { ui.WindowHost, Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
-    if !paired { d.model.full = false }
     d.model.wizard = true
     d.model.resume = paired
     d.model.prerequisite = .Checking
@@ -237,9 +222,20 @@ fn setup(mut d: Desktop, paired: bool) -> bool needs { ui.WindowHost, Win, std.s
     loop {
         let action = step_panel(mut d)
         if action == .Cancel { return false }
+        if action == .Disconnect && d.model.resume {
+            stop_scan(mut d)
+            if !disconnect(mut d) { continue }
+            d.model.resume = false
+            load_defaults(mut d)
+            d.model.manual = false
+            d.model.pair_error = ""
+            panel.clear_code(mut d.model)
+            redraw(mut d)
+            continue
+        }
         if d.model.prerequisite != .Off {
             if action == .Connect && d.model.prerequisite == .Ready {
-                if paired { return true }
+                if d.model.resume { return true }
                 d.model.prerequisite = .Off
                 redraw(mut d)
             } else if action == .Refresh || (action == .Codex && d.model.prerequisite == .Codex) {
@@ -247,6 +243,24 @@ fn setup(mut d: Desktop, paired: bool) -> bool needs { ui.WindowHost, Win, std.s
             }
             continue
         }
-        if action == .Connect && pair(mut d) { return true }
+        if action != .Connect || d.model.resume { continue }
+        let result = pair(mut d)
+        let .Exit(status) = result else { redraw(mut d); continue }
+        if status == 0 { return true }
+        if status == 43 {
+            if !prerequisites(mut d, false) { return false }
+            continue
+        }
+        if status == 75 && invoke(core(d.base, "status")) {
+            // A browser confirmation may have won a race with Cancel.
+            // Show that connection and let the user disconnect before retrying.
+            d.model.resume = true
+            load_defaults(mut d)
+            panel.clear_code(mut d.model)
+            if !prerequisites(mut d, false) { return false }
+            continue
+        }
+        failed_pair(mut d.model, status)
+        redraw(mut d)
     }
 }

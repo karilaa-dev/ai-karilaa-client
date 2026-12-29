@@ -35,12 +35,12 @@ test "settings keeps version, busy and update controls in sync" {
     assert s.action == .Update
 }
 
-test "switching website clears pasted approval and requested permissions" {
-    let s = State { pairing: true, manual: true, request_full: true }
+test "switching website clears the approval code but preserves app permissions" {
+    let s = State { pairing: true, manual: true, full: true, folder: "/Users/me" }
     pasted(mut s, "K2.test")
     assert !s.code.is_empty()
     let _ = on(mut s, .Website("https://new.example"), ui.Cmds.new<Msg>())
-    assert s.site == "https://new.example" && s.code.is_empty() && !s.request_full
+    assert s.site == "https://new.example" && s.code.is_empty() && s.full
     let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
     assert s.action == .None
     let _ = on(mut s, .Manual, ui.Cmds.new<Msg>())
@@ -163,7 +163,7 @@ test "setup and settings show installer stages and keep diagnostics and retry vi
             let diagnostics = card.child("diagnostics")
             let copy = w.rect_of(diagnostics.child("copy")) ?? ui.Rect.zero()
             let codes = w.rect_of(diagnostics.child("codes")) ?? ui.Rect.zero()
-            let retry = if wizard { content.child("actions").child("install") }
+            let retry = if wizard { ui.key("window").child("footer").child("actions").child("install") }
                 else { content.child("software").child("Codex CLI").child("install") }
             let retry_rect = w.rect_of(retry) ?? ui.Rect.zero()
             assert copy.h > 0.0 && copy.right() <= 792.0 && copy.bottom() <= 480.0
@@ -175,5 +175,193 @@ test "setup and settings show installer stages and keep diagnostics and retry vi
             let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
             assert s.action == .Codex && !s.copy_result.is_some()
         }
+    }
+}
+
+test "manual linking accepts edits and paste in the focused field without showing the credential" {
+    let s = State { pairing: true, wizard: true, site: "https://example.org", folder: "/work" }
+    let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
+    let host = ui.Window.headless(theme(s))
+    let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+    let content = ui.key("window").child("content")
+    let code = content.child("one-time").child("input").child("code")
+    assert !w.slab.v.decl.find(ui.key("window").child("sidebar")).is_some()
+    assert !w.slab.v.decl.find(code).is_some()
+    w.input_with(mut s, .Activate { id: ui.key("window").child("footer").child("actions").child("alternate") }, draw, on)
+    assert s.manual
+    let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+    let box = w.rect_of(code) ?? ui.Rect.zero()
+    assert box.w >= 320.0 && box.h > 24.0 && box.bottom() <= 406.0
+    w.input_with(mut s, .Focus { id: code }, draw, on)
+    w.input_with(mut s, .Commit { text: "K" }, draw, on)
+    w.input_with(mut s, .Commit { text: "2" }, draw, on)
+    w.input_with(mut s, .Commit { text: ".wrong" }, draw, on)
+    let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.code == "K2.wrong"
+    w.input_with(mut s, .Key { key: .Backspace }, draw, on)
+    let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.code == "K2.wron"
+    let field = ui.TextField { value: "*******" }
+    field.select_all()
+    assert w.edit_field_with(mut s, code, ui.FieldChange { operation: .Paste, text: " K2.private\r\n", selection: field.selection }, draw, on)
+    let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.code == "K2.private" && s.code_display.value == "**********"
+    let .Some(node) = w.a11y.node(code) else { assert false; return }
+    assert node.role is .TextField && node.value_len == 10
+    let .Some(slot) = w.slab.v.decl.find(code) else { assert false; return }
+    let offset = w.slab.v.decl.text_at[slot.to_u64()].to_u64()
+    for i in 0u64..10u64 { assert w.slab.v.decl.bytes[offset + i] == 42 }
+    field.set("**********")
+    field.select_all()
+    let sample = "K2.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk="
+    assert w.edit_field_with(mut s, code, ui.FieldChange { operation: .Paste, text: sample.clone(), selection: field.selection }, draw, on)
+    let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.code == sample && s.code_display.value == std.text.repeat("*", sample.len())
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.action == .Connect
+    clear_code(mut s)
+    assert s.code.is_empty() && s.code_display.value.is_empty()
+}
+
+test "linked settings require explicit disconnection before another site can pair" {
+    let s = State { site: "https://example.org", current_site: "https://example.org", page: 1, full: true, busy: true }
+    let _ = on(mut s, .Website("https://other.invalid"), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Manual, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Full, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    assert s.action == .None && !s.manual && s.site == "https://example.org" && s.full
+    let _ = on(mut s, .Disconnect, ui.Cmds.new<Msg>())
+    assert s.action == .None && s.warning == .Disconnect
+    let _ = on(mut s, .Cancel, ui.Cmds.new<Msg>())
+    assert s.warning == .None && s.page == 1 && s.action == .None
+    let _ = on(mut s, .Accept, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    let _ = on(mut s, .Disconnect, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Accept, ui.Cmds.new<Msg>())
+    assert s.action == .Disconnect
+}
+
+test "Full access is app-wide and requires five visible seconds before approval" {
+    let s = State { pairing: true, wizard: true }
+    let _ = on(mut s, .Full, ui.Cmds.new<Msg>())
+    assert s.warning == .None && s.action == .None
+    s.pairing = false
+    s.wizard = false
+    let _ = on(mut s, .Full, ui.Cmds.new<Msg>())
+    assert s.remaining == 5 && s.warning == .Full
+    assert tick_warning(mut s, 1000000000)
+    let _ = on(mut s, .Accept, ui.Cmds.new<Msg>())
+    assert s.action == .None && !s.full
+    assert tick_warning(mut s, 5999999999)
+    assert s.remaining == 1
+    let _ = on(mut s, .Accept, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    let _ = on(mut s, .Cancel, ui.Cmds.new<Msg>())
+    assert s.action == .None && s.warning == .None
+    request_full(mut s)
+    assert s.remaining == 5
+    assert tick_warning(mut s, 6000000000)
+    assert tick_warning(mut s, 11000000000)
+    assert s.remaining == 0
+    s.busy = true
+    let _ = on(mut s, .Accept, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    s.busy = false
+    let _ = on(mut s, .Accept, ui.Cmds.new<Msg>())
+    assert s.action == .Full && s.warning == .None
+    s.action = .None
+    s.full = true
+    let _ = on(mut s, .Full, ui.Cmds.new<Msg>())
+    assert s.action == .Full && s.warning == .None
+}
+
+test "setup and confirmation controls fit in every language and Windows scope defaults to the official installer" {
+    for lang in ["en", "ru", "uk"] {
+        let s = State { wizard: true, pairing: true, prerequisite: .Codex, lang: lang.clone(), install_error: 47,
+            install_stage: 2, install_exit: 1, install_version: "0.180.0", resume: true, current_site: "https://example.org" }
+        let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
+        let host = ui.Window.headless(theme(s))
+        let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+        let footer = ui.key("window").child("footer")
+        let actions = footer.child("actions")
+        let first = w.rect_of(actions.child("disconnect")) ?? ui.Rect.zero()
+        let retry = w.rect_of(actions.child("retry")) ?? ui.Rect.zero()
+        let install = w.rect_of(actions.child("install")) ?? ui.Rect.zero()
+        assert first.w > 0.0 && first.right() < retry.x && retry.right() < install.x
+        assert install.right() <= 792.0 && install.bottom() < 480.0
+        assert !s.all_users
+        if !(std.os.target() is .MacOs) {
+            let scope = w.rect_of(ui.key("window").child("content").child("scope")) ?? ui.Rect.zero()
+            assert scope.w > 0.0 && scope.bottom() <= 408.0
+            let _ = on(mut s, .Scope(1), ui.Cmds.new<Msg>())
+            assert s.all_users
+        }
+        s.pairing = false
+        s.wizard = false
+        s.prerequisite = .Off
+        request_full(mut s)
+        w.invalidate()
+        let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+        let ok = ui.key("warning").child("dialog").child("actions").child("accept")
+        let before = w.rect_of(ok) ?? ui.Rect.zero()
+        assert before.h > 0.0 && before.bottom() < 480.0
+        let _ = tick_warning(mut s, 0)
+        let _ = tick_warning(mut s, 5000000000)
+        w.invalidate()
+        let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+        let after = w.rect_of(ok) ?? ui.Rect.zero()
+        assert before.x == after.x && before.y == after.y && before.w == after.w
+    }
+}
+
+test "setup does not submit an invalid paste, a stale code or a code from another site" {
+    let s = State { pairing: true, wizard: true, site: "https://example.org", folder: "/work", manual: true }
+    pasted(mut s, " K2.private\r\n")
+    assert s.code == "K2.private" && can_connect(s)
+    let _ = on(mut s, .Code(ui.FieldChange { operation: .Paste, text: "K2.more\nlines",
+        selection: s.code_display.selection }), ui.Cmds.new<Msg>())
+    assert s.failed_paste && !can_connect(s)
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    pasted(mut s, "K2.retry")
+    assert can_connect(s)
+    let old_rev = s.code_display.rev
+    let _ = on(mut s, .Website("https://other.example"), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Code(ui.FieldChange { operation: .Paste, text: "K2.private",
+        selection: s.code_display.selection, basis: .Some(old_rev) }), ui.Cmds.new<Msg>())
+    assert s.code.is_empty() && s.code_display.value.is_empty() && !can_connect(s)
+    pasted(mut s, "K2.test")
+    let _ = on(mut s, .Manual, ui.Cmds.new<Msg>())
+    assert !s.manual && s.code.is_empty() && s.code_display.value.is_empty()
+}
+
+test "blocked prerequisites and connection errors leave the recovery controls visible" {
+    for lang in ["en", "ru", "uk"] {
+        let s = State { pairing: true, wizard: true, lang: lang.clone(), manual: true,
+            current_site: "https://aitg.karilaa.dev", resume: true, prerequisite: .Blocked, install_error: 45 }
+        let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
+        let host = ui.Window.headless(theme(s))
+        let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+        let content = ui.key("window").child("content")
+        let reason = w.rect_of(content.child("installation").child("reason")) ?? ui.Rect.zero()
+        let first = ui.key("window").child("footer").child("actions").child("disconnect")
+        let copy = w.rect_of(content.child("installation").child("diagnostics").child("copy")) ?? ui.Rect.zero()
+        assert reason.h > 0.0 && reason.bottom() <= 407.0
+        assert copy.h > 0.0 && copy.bottom() <= 407.0
+        w.input_with(mut s, .Activate { id: first }, draw, on)
+        assert s.warning == .Disconnect && s.action == .None
+        let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Escape }, draw, on)
+        assert s.warning == .None && s.resume && s.action == .None
+        s.resume = false
+        s.install_error = 0
+        s.prerequisite = .Off
+        s.full = true
+        s.pair_error = "Invalid code"
+        let normal = ui.Scene.open<Msg>(128, 844.0, 576.0)
+        let _ = normal.step_with(s, mut host, ui.OutlineText {}, draw)
+        let error = normal.rect_of(content.child("error")) ?? ui.Rect.zero()
+        let field = normal.rect_of(content.child("one-time").child("input").child("code")) ?? ui.Rect.zero()
+        assert error.h > 0.0 && error.bottom() <= 503.0 && field.bottom() < error.y
     }
 }

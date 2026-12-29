@@ -14,6 +14,12 @@ fn codex_paths(home: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.which("codex", .BinaryOnly) is .Some(found) { paths.push(found) }
     paths.push(standalone_path())
     if windows() {
+        // Explorer keeps the PATH it inherited at login. WinGet registrations
+        // can be usable long before the tray inherits the new PATH.
+        paths.push(machine_path())
+        if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(local) {
+            paths.push(join(local, "Microsoft\\WinGet\\Links\\codex.exe"))
+        }
         // PowerShell 5.1 can fail to create the second junction for PATH
         // after OpenAI has installed and selected a complete release.
         paths.push(package_path())
@@ -67,6 +73,11 @@ fn standalone_path() -> str needs { std.sys.Env } {
         return join(local, "Programs\\OpenAI\\Codex\\bin\\codex.exe")
     }
     join(std.sys.Env.var_non_empty("HOME") ?? "", ".local/bin/codex")
+}
+
+fn machine_path() -> str needs { std.sys.Env } {
+    let root = std.sys.Env.var_non_empty("ProgramW6432") ?? std.sys.Env.var_non_empty("ProgramFiles") ?? "C:\\Program Files"
+    join(root, "WinGet\\Links\\codex.exe")
 }
 
 fn package_path() -> str needs { std.sys.Env } {
@@ -128,7 +139,8 @@ fn installer_env(win: bool) -> Vec<str> needs { std.sys.Env } {
     for key in ["HOME", "PATH", "LANG", "SHELL", "TMP", "TEMP", "TMPDIR", "USER", "LOGNAME",
         "SystemDrive", "SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
         "ProgramFiles", "ProgramData", "PUBLIC", "USERNAME", "HOMEDRIVE", "HOMEPATH", "WINDIR", "CODEX_HOME",
-        "PROCESSOR_ARCHITECTURE", "ProgramFiles(x86)", "ProgramW6432"] {
+        "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE", "COMPUTERNAME", "ALLUSERSPROFILE",
+        "PROCESSOR_IDENTIFIER", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "ProgramFiles(x86)", "ProgramW6432"] {
         // Prefer the system tar.exe over unrelated utilities on the user's PATH.
         if win && key == "PATH" {
             let root = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"

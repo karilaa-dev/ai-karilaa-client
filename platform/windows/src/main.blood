@@ -23,26 +23,29 @@ fn set_login(exe: str, enabled: bool) -> bool needs { Win } {
     Win.delete_key(key, path, name) == 0
 }
 
-fn run(mut d: Desktop) -> u8
+@derive(Copy, Eq)
+enum TrayExit { Stop, Failed, Setup }
+
+fn run(mut d: Desktop) -> TrayExit
     needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let w = d.owner
     let base = d.base.clone()
     let lang = d.model.lang.clone()
     let icon = Win.load_image(0, wide(at(base, "logo.ico")), 1, 16, 16, 0x10)
-    if icon == 0 { return 1 }
+    if icon == 0 { return .Failed }
     defer { let _ = Win.destroy_icon(icon) }
     let busy = Win.load_image(0, wide(at(base, "logo-busy.ico")), 1, 16, 16, 0x10)
-    if busy == 0 { return 1 }
+    if busy == 0 { return .Failed }
     defer { let _ = Win.destroy_icon(busy) }
     let activity = Activity {
         idle: icon_bytes(w, icon, "AI KaRiLaA"),
         busy: icon_bytes(w, busy, tr(lang, "AI KaRiLaA · Working on this computer", "AI KaRiLaA · Идёт работа на компьютере", "AI KaRiLaA · Триває робота на комп’ютері")),
     }
-    if Win.notify(0, activity.idle) == 0 { return 1 }
+    if Win.notify(0, activity.idle) == 0 { return .Failed }
     defer { let _ = Win.notify(2, activity.idle) }
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
-    let monitor = try { std.sys.spawn_io(core(base, "updates"), options)? } catch { _ => return 1 }
+    let monitor = try { std.sys.spawn_io(core(base, "updates"), options)? } catch { _ => return .Failed }
     let code = run_tray(mut d, mut monitor, mut activity)
     close_panel(mut d)
     monitor.abort()
@@ -52,9 +55,21 @@ fn run(mut d: Desktop) -> u8
 // A worker owns every live session. UI-only actions never reach here:
 // only these actions can stop that worker and change its authority.
 @derive(Copy, Eq)
-enum Task { Stop, Restart, Pair, InstallCodex }
+enum Task { Stop, Restart, Setup, Disconnect, InstallCodex, Update }
 
-fn run_tray(mut d: Desktop, mut monitor: std.sys.IoChild, mut activity: Activity) -> u8
+fn worker_exit(code: u8) -> Task {
+    match code {
+        // 42 also covers replacement of the saved credentials. Do not
+        // disconnect here, as that could remove a newer connection.
+        42 => .Setup
+        43 => .Setup
+        44 => .Update
+        45 => .InstallCodex
+        _ => .Stop
+    }
+}
+
+fn run_tray(mut d: Desktop, mut monitor: std.sys.IoChild, mut activity: Activity) -> TrayExit
     needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let w = d.owner
     loop {
@@ -62,13 +77,19 @@ fn run_tray(mut d: Desktop, mut monitor: std.sys.IoChild, mut activity: Activity
         if d.model.full { cmd.args.push("--enable-full-access") }
         let options = std.sys.SpawnOptions.piped()
         options.stderr = .Null
-        let worker = try { std.sys.spawn_io(cmd, options)? } catch { _ => return 1 }
+        let worker = try { std.sys.spawn_io(cmd, options)? } catch { _ => return .Failed }
         let task = wait_for_task(mut d, mut monitor, mut worker, mut activity)
         worker.abort()
-        if task == .Stop { return 0 }
-        if task == .Pair {
+        if task == .Stop { return .Stop }
+        if task == .Setup { return .Setup }
+        if activity.active { activity.active = false; let _ = Win.notify(1, activity.idle) }
+        d.model.busy = false
+        panel.close_warning(mut d.model)
+        if task == .Disconnect {
             stop_scan(mut d)
-            if pair(mut d) { close_panel(mut d) }
+            if disconnect(mut d) { return .Setup }
+            // The credentials are still valid if the local unlink failed.
+            if d.window.is_some() { scan(mut d) }
         }
         if task == .InstallCodex {
             stop_scan(mut d)
@@ -89,8 +110,6 @@ fn run_tray(mut d: Desktop, mut monitor: std.sys.IoChild, mut activity: Activity
             if status is .Cancel { close_panel(mut d) }
             if d.window.is_some() { scan(mut d) }
         }
-        if activity.active { activity.active = false; let _ = Win.notify(1, activity.idle) }
-        d.model.busy = false
         redraw(mut d)
     }
 }
@@ -106,18 +125,20 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
             d.model.available = available
             redraw(mut d)
         }
-        let event = if d.window.is_some() {
-            let action = step_panel(mut d)
-            match action {
-                .Cancel => { close_panel(mut d); 0 }
-                .Login => 1
-                .Full => 2
-                .Update => 5
-                .Connect => 8
-                .Codex => 45
-                _ => Win.proc(w, -21, 0)
-            }
-        } else { poll(w, false) }
+        // Keep confirmed actions separate from raw Win32 message values.
+        let local = if d.window.is_some() { step_panel(mut d) } else { panel.Action.None }
+        if local == .Disconnect { return .Disconnect }
+        if local == .Codex {
+            refresh(mut activity, mut worker)
+            if !activity.active { return .InstallCodex }
+        }
+        let event: u64 = match local {
+            .Cancel => { close_panel(mut d); 0 }
+            .Login => 1
+            .Update => 5
+            .None => if d.window.is_some() { Win.proc(w, -21, 0) } else { poll() }
+            _ => 0
+        }
         let lang = d.model.lang.clone()
         let action = if event == 9 { menu(w, d.model.login, d.model.full, lang, activity.active, d.model.available) } else { event }
         if action == 3 { return .Stop }
@@ -131,35 +152,32 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
             let _ = save_prefs(d)
             redraw(mut d)
         }
-        if action == 2 {
-            if !d.model.full {
-                if activity.active || !confirm_full(lang) { continue }
-                refresh(mut activity, mut worker)
-                if activity.active { continue }
-            }
+        if action == 2 && !d.model.full {
+            if activity.active { continue }
+            if d.window.is_none() && !open_panel(mut d, false) { continue }
+            d.model.page = 0
+            panel.request_full(mut d.model)
+            redraw(mut d)
+            continue
+        }
+        // Only the integrated warning can enable Full access. Turning it off
+        // terminates the current worker even when a task is active.
+        if local == .Full || (action == 2 && d.model.full) {
+            refresh(mut activity, mut worker)
+            if !d.model.full && activity.active { continue }
             d.model.full = !d.model.full
             if !save_prefs(d) { return .Stop }
             return .Restart
         }
-        if action == 8 || action == 45 {
-            if action == 45 && Win.alert(owner(w), wide(tr(lang,
-                "Install the latest Codex CLI with OpenAI’s official installer?",
-                "Установить последнюю версию Codex CLI официальным установщиком OpenAI?",
-                "Установити останню версію Codex CLI офіційним інсталятором OpenAI?")),
-                wide("AI KaRiLaA"), 0x124) != 6 { continue }
-            refresh(mut activity, mut worker)
-            if !activity.active { return if action == 8 { .Pair } else { .InstallCodex } }
-        }
         let status = try { worker.try_wait()? } catch { _ => return .Stop }
         if status is .Some(exit) {
-            let task = match exit { .Code { code } => code, _ => 0 }
-            if task == 44 {
+            let task = match exit { .Code { code } => worker_exit(code), _ => Task.Stop }
+            if task == .Update {
                 close_panel(mut d)
                 if update(w, d.base, d.state, lang, mut worker, mut activity, true) { return .Stop }
                 return .Restart
             }
-            if task == 45 { return .InstallCodex }
-            return .Stop
+            return task
         }
         if d.window.is_none() { std.time.sleep(std.time.millis(40)) }
     }
@@ -182,10 +200,19 @@ pub fn main() -> u8 {
         let model = read_prefs(state, lang)
         let desktop = Desktop { owner: window, exe, base, state, model }
         defer dispose(move desktop)
-        let paired = invoke(core(desktop.base, "status"))
-        if !paired || !invoke(core(desktop.base, "check")) {
-            if !setup(mut desktop, paired) { return 0 }
+        loop {
+            // The tray and its worker are absent until setup succeeds.
+            // A revoke or a failed Codex check goes through this same gate.
+            let paired = invoke(core(desktop.base, "status"))
+            if !paired || !invoke(core(desktop.base, "check")) {
+                desktop.model.busy = false
+                if !setup(mut desktop, paired) { return 0 }
+            }
+            match run(mut desktop) {
+                .Stop => return 0
+                .Failed => return 1
+                .Setup => continue
+            }
         }
-        run(mut desktop)
     }
 }

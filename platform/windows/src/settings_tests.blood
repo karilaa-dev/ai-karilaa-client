@@ -20,3 +20,27 @@ test "Windows setup rejects extra worker input lines" {
     assert !single_line("https://example.org\nK2.test")
     assert !single_line("name\rother")
 }
+
+test "Windows distinguishes rechecking the saved connection from user-requested unlink" {
+    assert worker_exit(42) == .Setup
+    assert worker_exit(43) == .Setup
+    assert worker_exit(44) == .Update
+    assert worker_exit(45) == .InstallCodex
+    assert worker_exit(0) == .Stop
+    assert worker_exit(1) == .Stop
+    for code in 0u8..255u8 { assert worker_exit(code) != .Disconnect }
+}
+
+test "Windows browser pairing errors offer manual entry without changing the site or app permission" {
+    for lang in ["en", "ru", "uk"] {
+        let s = panel.State { pairing: true, lang: lang.clone(), site: "https://example.invalid", full: true }
+        failed_pair(mut s, 44)
+        assert !s.manual && !s.pair_error.is_empty()
+        for status in 52u8..56u8 {
+            s.manual = false
+            failed_pair(mut s, status)
+            assert s.manual && s.pair_error != pairing_error(lang, 1)
+            assert s.full && s.site == "https://example.invalid"
+        }
+    }
+}

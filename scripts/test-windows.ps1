@@ -163,6 +163,13 @@ function Test-AndCloseSetup([Diagnostics.Process]$Process, [hashtable]$Fresh) {
             if (!(Test-Path -LiteralPath $standalone) -or (Get-Content -LiteralPath $saved -Raw) -ne $standalone) {
                 throw 'The official installation was not discovered in the new profile.'
             }
+            $registered = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+            if ($registered -notcontains (Split-Path $standalone)) {
+                throw 'The official CLI was not registered on the Windows user PATH.'
+            }
+            # Upgrades must re-discover a working external CLI even when the
+            # previous selection was removed or Explorer inherited a stale PATH.
+            [IO.File]::WriteAllText($saved, (Join-Path $Fresh.USERPROFILE 'removed\codex.exe'))
             foreach ($arg in 'check', 'codex-version') {
                 $probe = Start-FreshProcess "$install\core\ka-client.exe" @($arg) $Fresh -Capture
                 if (!$probe.WaitForExit(45000)) { $probe.Kill($true); throw "Timed out during '$arg'." }
@@ -171,6 +178,8 @@ function Test-AndCloseSetup([Diagnostics.Process]$Process, [hashtable]$Fresh) {
             }
             if ($version -notmatch '^\d+\.\d+\.\d+$' -or [version]$version -lt [version]'0.177.1') { throw 'Incompatible Codex version.' }
             Write-Host "Fresh profile installed and detected official Codex CLI $version."
+            if ((Get-Content -LiteralPath $saved -Raw) -ne $standalone) { throw 'Stale Codex selection survived a successful check.' }
+            Write-Host 'Verified Windows user PATH registration and recovery from a stale Codex selection.'
             # Reproduce a failed Windows 11 PATH junction without changing
             # the real profile or moving any part of the OpenAI installation.
             $missingLink = $Fresh.Clone()

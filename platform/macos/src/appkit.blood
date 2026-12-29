@@ -10,12 +10,9 @@ struct Size { width: f64, height: f64 }
 struct Rect { x: f64, y: f64, width: f64, height: f64 }
 
 extern service Cocoa {
-    @objc_class("NSButton") fn buttons() -> Obj;
     @objc_class("NSProcessInfo") fn processes() -> Obj;
     @objc_class("NSLocale") fn locales() -> Obj;
     @objc_class("NSUserDefaults") fn preferences() -> Obj;
-    @objc_class("NSTimer") fn timers() -> Obj;
-    @objc_class("NSRunLoop") fn loops() -> Obj;
     @objc_class("NSWorkspace") fn workspaces() -> Obj;
     @objc_class("NSPanel") fn progress_panels() -> Obj;
     @objc_class("NSProgressIndicator") fn indicators() -> Obj;
@@ -26,9 +23,6 @@ extern service Cocoa {
     @objc("setIndeterminate:") fn indeterminate(indicator: Obj, value: bool);
     @objc("startAnimation:") fn start_animation(indicator: Obj, sender: u64);
     @objc("stopAnimation:") fn stop_animation(indicator: Obj, sender: u64);
-    @objc("buttonWithTitle:target:action:") fn action_button(cls: Obj, title: Obj, target: Obj, sel: u64) -> Obj;
-    @objc("setKeyEquivalent:") fn shortcut(button: Obj, key: Obj);
-    @objc("performClick:") fn perform_click(button: Obj, sender: u64);
     @objc("center") fn center(window: Obj);
     @objc("makeKeyAndOrderFront:") fn front(window: Obj, sender: u64);
     @objc("orderOut:") fn hide(window: Obj, sender: u64);
@@ -49,27 +43,14 @@ extern service Cocoa {
     @objc("title") fn button_title(button: Obj) -> Obj;
     @objc("setEnabled:") fn enabled(button: Obj, value: bool);
     @objc("setTitle:") fn caption(button: Obj, value: Obj);
-    @objc("setAlternateTitle:") fn set_alt(button: Obj, value: Obj);
-    @objc("alternateTitle") fn alternate(button: Obj) -> Obj;
-    @objc("setButtonType:") fn button_type(button: Obj, kind: u64);
-    @objc("setAlertStyle:") fn alert_style(alert: Obj, style: u64);
-    @objc("timerWithTimeInterval:target:selector:userInfo:repeats:") fn timer(cls: Obj, seconds: f64, target: Obj, sel: u64, info: Obj, repeats: bool) -> Obj;
-    @objc("currentRunLoop") fn current_loop(cls: Obj) -> Obj;
-    @objc("addTimer:forMode:") fn add_timer(o: Obj, timer: Obj, mode: Obj);
-    @objc("userInfo") fn timer_info(timer: Obj) -> Obj;
-    @objc("fire") fn fire(timer: Obj);
-    @objc("invalidate") fn stop(timer: Obj);
     @objc("URLWithString:") fn settings_url(cls: Obj, text: Obj) -> Obj;
     @objc("sharedWorkspace") fn workspace(cls: Obj) -> Obj;
     @objc("openURL:") fn open_url(o: Obj, url: Obj) -> bool;
-    @c_symbol("ka_confirm_tick") fn tick() -> std.ffi.CFn<fn(u64,u64,Obj) -> ()>;
     @objc_class("NSApplication") fn app_class() -> Obj;
     @objc_class("NSAutoreleasePool") fn pool_class() -> Obj;
     @objc_class("NSString") fn strings() -> Obj;
     @objc_class("NSAlert") fn alerts() -> Obj;
-    @objc_class("NSView") fn views() -> Obj;
     @objc_class("NSTextField") fn fields() -> Obj;
-    @objc_class("NSSecureTextField") fn passwords() -> Obj;
     @objc_class("NSOpenPanel") fn panels() -> Obj;
     @objc_class("NSStatusBar") fn bars() -> Obj;
     @objc_class("NSMenu") fn menus() -> Obj;
@@ -96,7 +77,6 @@ extern service Cocoa {
     @objc("activateIgnoringOtherApps:") fn activate(app: Obj, active: bool);
     @objc("setMessageText:") fn title(alert: Obj, v: Obj);
     @objc("setInformativeText:") fn detail(alert: Obj, v: Obj);
-    @objc("setAccessoryView:") fn accessory(alert: Obj, v: Obj);
     @objc("addButtonWithTitle:") fn button(alert: Obj, v: Obj) -> Obj;
     @objc("runModal") fn modal(panel: Obj) -> i64;
     @objc("initWithFrame:") fn frame(o: Obj, move bounds: Rect) -> Obj;
@@ -132,7 +112,6 @@ extern service Cocoa {
     @objc("addItemWithTitle:action:keyEquivalent:") fn option(menu: Obj, title: Obj, sel: u64, key: Obj) -> Obj;
     @objc("performActionForItemAtIndex:") fn perform(menu: Obj, index: i64);
     @objc("setTarget:") fn target(item: Obj, target: Obj);
-    @objc("state") fn state(item: Obj) -> i64;
     @objc("setState:") fn check(item: Obj, state: i64);
     @objc("tag") fn tag(item: Obj) -> i64;
     @objc("setTag:") fn mark(item: Obj, tag: i64);

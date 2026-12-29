@@ -49,6 +49,7 @@ pub fn Window.redraw(mut w: Window) { w.scene.invalidate() }
 /// with worker state, update checks and cancellation while settings is open.
 pub fn Window.step(mut w: Window, mut s: State) -> Action needs { ui.WindowHost } {
     s.action = .None
+    if tick_warning(mut s, ui.WindowHost.now_ns()) { w.redraw() }
     let alive = {
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut w.events, 0u64, 32u64)
         w.host.poll_inputs_with(32u64, mut events, mut w.scene, mut s, ui.OutlineText {}, draw, on)

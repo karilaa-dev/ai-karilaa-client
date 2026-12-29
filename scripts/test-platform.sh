@@ -47,7 +47,11 @@ cat > "$package/core/ka-client" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 case $1 in
-  setup-defaults) [[ -e "$HOME/saved-settings" ]] || exit 42; cat "$HOME/saved-settings"; exit 0 ;;
+  setup-defaults) [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" ]] || exit 42
+    printf '%s\n' 'https://aitg.karilaa.dev' "$HOME/.ai-karilaa"; exit 0 ;;
+  disconnect) [[ ! -e "$HOME/running" ]]; rm -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json"
+    if [[ -e "$HOME/offline" ]]; then echo offline; fi
+    exit 0 ;;
   status) [[ ! -e "$HOME/status-failure" ]] || exit 1; [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" ]] || exit 42; exit 0 ;;
   codex-version) echo '0.180.0'; exit 0 ;;
   install-codex)
@@ -163,7 +167,7 @@ export PATH="$HOME/.local/bin:$PATH"
 [[ $(command -v ai-karilaa) == "$cli" ]]
 [[ $(ai-karilaa --version) == "AI KaRiLaA 0.0.4" && $(ai-karilaa codex version) == '0.180.0' ]]
 status=$(ai-karilaa status)
-[[ $status == *Paired* && $status == *Running* && $status == *'Full access disabled'* && $status == *'Codex 0.180.0'* ]]
+[[ $status == *"Paired · https://aitg.karilaa.dev"* && $status == *Running* && $status == *'Full access disabled'* && $status == *'Codex 0.180.0'* ]]
 ai-karilaa stop
 [[ ! -f "$HOME/running" ]]
 if ai-karilaa apply-update codex </dev/null; then exit 1; fi
@@ -280,7 +284,8 @@ if ai-karilaa apply-update client </dev/null >/dev/null; then exit 1; fi
 [[ -f "$HOME/running" && $(ai-karilaa version) == 'AI KaRiLaA 0.1.0' ]]
 printf 'y\n' | ai-karilaa update > "$HOME/pairing-instructions"
 grep -Fq 'ai-karilaa pair' "$HOME/pairing-instructions"
-[[ ! -f "$HOME/running" && ! -s "$flags" ]]
+[[ ! -f "$HOME/running" ]]
+cmp "$flags" "$testdir/original-access"
 printf '%s\n' 'https://example.invalid' "$HOME/Saved project" > "$HOME/saved-settings"
 printf 'AI_KARILAA_OPTIONS=--enable-full-access\n' > "$flags"
 # Cancellation, browser failures and invalid manual codes leave Full access
@@ -288,25 +293,46 @@ printf 'AI_KARILAA_OPTIONS=--enable-full-access\n' > "$flags"
 for result in 52 53 54 55 56 57 58 59 60; do
   echo "$result" > "$HOME/browser-error"
   status=0
-  printf '\n\n\ny\n\n' | ai-karilaa pair > /dev/null 2>"$HOME/error" || status=$?
+  printf '%s\n%s\n\ny\n\n' 'https://example.invalid' "$HOME/Saved project" | ai-karilaa pair > /dev/null 2>"$HOME/error" || status=$?
   [[ $status == "$result" && $(<"$HOME/error") == 'Browser pairing failed' ]]
   [[ ! -e "$HOME/running" && -s "$flags" && ! -e "$pairing" ]]
 done
 echo 52 > "$HOME/browser-error"
 status=0
-printf '\n\n\ny\nbad-code\n' | ai-karilaa pair >/dev/null 2>&1 || status=$?
+printf '%s\n%s\n\ny\nbad-code\n' 'https://example.invalid' "$HOME/Saved project" | ai-karilaa pair >/dev/null 2>&1 || status=$?
 [[ $status == 45 && ! -e "$HOME/running" && ! -e "$pairing" && -s "$flags" ]]
 : > "$HOME/attempts"
-printf '\n\n\ny\nK2.test.code\n' | ai-karilaa pair > "$HOME/fallback-log" 2>&1
+printf '%s\n%s\n\ny\nK2.test.code\n' 'https://example.invalid' "$HOME/Saved project" | ai-karilaa pair > "$HOME/fallback-log" 2>&1
 [[ $(<"$HOME/attempts") == $'browser\nmanual' ]]
 if grep -Fq K2.test.code "$HOME/fallback-log"; then echo 'Displayed a manual code' >&2; exit 1; fi
-[[ -f "$HOME/running" && ! -s "$flags" && $(wc -l < "$HOME/pairings") == 2 ]]
+[[ -f "$HOME/running" && $(wc -l < "$HOME/pairings") == 2 ]]
+cmp "$flags" "$testdir/original-access"
+grep -Fq 'Full access is enabled for this app' "$HOME/fallback-log"
 
 grep -Fq "$HOME/Saved project" "$pairing"
+# A linked client must be explicitly disconnected before any second enrollment.
+status=0
+ai-karilaa pair < /dev/null 2> "$HOME/error" || status=$?
+[[ $status == 75 && -f "$HOME/running" && -f "$pairing" ]]
+grep -Fq 'ai-karilaa disconnect' "$HOME/error"
+touch "$HOME/offline"
+ai-karilaa disconnect > "$HOME/disconnect-log"
+[[ ! -e "$HOME/running" && ! -e "$HOME/enabled" && ! -e "$pairing" && -d "$HOME/Saved project" ]]
+grep -Fq 'Remove this computer in Settings' "$HOME/disconnect-log"
+cmp "$flags" "$testdir/original-access"
+rm "$HOME/offline"
 # Explicit code bypasses browser startup even on a headless system.
 : > "$HOME/attempts"
-printf '\n\nK2.test.code\ny\n' | env -u DISPLAY -u WAYLAND_DISPLAY ai-karilaa pair >/dev/null
+printf '%s\n%s\nK2.test.code\ny\n' 'https://example.invalid' "$HOME/Saved project" | env -u DISPLAY -u WAYLAND_DISPLAY ai-karilaa pair >/dev/null
 [[ $(<"$HOME/attempts") == manual && $(wc -l < "$HOME/pairings") == 3 ]]
+[[ -f "$HOME/running" && -f "$HOME/enabled" ]]
+cmp "$flags" "$testdir/original-access"
+ai-karilaa disconnect > "$HOME/disconnect-log"
+[[ ! -f "$pairing" && ! -e "$HOME/running" && ! -e "$HOME/enabled" ]]
+if grep -Fq 'Remove this computer in Settings' "$HOME/disconnect-log"; then exit 1; fi
+printf 'y\n' | ai-karilaa access >/dev/null
+grep -Fxq 'AI_KARILAA_OPTIONS=' "$flags"
+[[ ! -e "$HOME/running" ]]
 rm "$HOME/saved-settings" "$HOME/browser-error"
 
 # Registration must never overwrite existing system or user commands.

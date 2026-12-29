@@ -47,7 +47,7 @@ fn update(w: u64, base: str, state: str, lang: str, mut worker: std.sys.IoChild,
     options.stdout = .Null
     let download = try { std.sys.spawn_io(core(base, "update"), options)? } catch { _ => return failed_update(w, lang) }
     loop {
-        let event = poll(w, false)
+        let event = poll()
         let action = if event == 9 { downloading_menu(w, lang) } else { event }
         if action == 3 || action == 6 { download.abort(); return action == 3 }
         // Work can start while the confirmation or the download is in progress.

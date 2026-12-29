@@ -53,7 +53,13 @@ pub fn elapsed(seconds: u64) -> str {
 }
 
 pub fn install_step(s: State) -> str {
-    let title = install_stage_text(s.lang, s.install_stage)
+    let title = if !s.all_users { install_stage_text(s.lang, s.install_stage) }
+        else { match s.install_stage {
+            1 => tr(s.lang, "Checking WinGet", "Проверка WinGet", "Перевірка WinGet"),
+            2 => tr(s.lang, "Waiting for administrator approval", "Ожидание прав администратора", "Очікування прав адміністратора"),
+            3 => tr(s.lang, "Installing Codex with WinGet", "Установка Codex через WinGet", "Інсталяція Codex через WinGet"),
+            _ => install_stage_text(s.lang, s.install_stage),
+        } }
     if s.install_stage == 0 || s.install_stage > 6 { return move title }
     "${s.install_stage}/6   $title"
 }

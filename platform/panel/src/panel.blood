@@ -6,6 +6,8 @@ pub enum Action {
     Cancel
     Browse
     Connect
+    Disconnect
+    OpenPrivacy
     Full
     Login
     Update
@@ -17,7 +19,12 @@ pub enum Action {
 enum Msg {
     Website(str)
     Folder(str)
+    Code(ui.FieldChange)
     Paste
+    Scope(u64)
+    Disconnect
+    Accept
+    OpenPrivacy
     CopyDetails
     Manual
     Browse
@@ -36,7 +43,16 @@ enum Msg {
 @derive(Copy, Eq)
 pub enum Prerequisite { Off, Checking, Blocked, Codex, Ready }
 
+@derive(Copy, Eq)
+enum Warning { None, Disconnect, Full }
+
 pub struct State {
+    pub all_users: bool = false
+    pub pair_error: str = ""
+    warning: Warning = .None
+    first_frame: Option<u64> = .None
+    remaining: u64 = 0
+    code_display: ui.TextField = ui.TextField {}
     pub prerequisite: Prerequisite = .Off
     pub install_error: u8 = 0
     pub install_stage: u8 = 0
@@ -67,7 +83,6 @@ pub struct State {
     pub action: Action = .None
     pub page: u8 = 0
     pub progress: str = ""
-    pub request_full: bool = false
     pub failed_paste: bool = false
     paste: bool = false
     copy_details: bool = false
@@ -98,15 +113,65 @@ fn can_install_codex(s: State) -> bool {
     s.codex_update || s.codex_version.is_empty() || s.install_error != 0
 }
 
+pub fn clear_code(mut s: State) {
+    s.code = ""
+    s.code_display.set("")
+    s.failed_paste = false
+    s.paste = false
+}
+
+fn can_connect(s: State) -> bool {
+    s.pairing && !s.resume && !s.busy && !s.site.trim().is_empty() && !s.folder.trim().is_empty()
+        && (!s.manual || (!s.failed_paste && s.code.starts_with("K2.") && s.code.len() > 3))
+}
+
+pub fn close_warning(mut s: State) {
+    s.warning = .None
+    s.first_frame = .None
+    s.remaining = 0
+}
+
+// Both the tray menu and the General page enter the same confirmation screen.
+pub fn request_full(mut s: State) {
+    if s.pairing || s.busy || s.full || !s.progress.is_empty() || s.warning != .None { return }
+    s.warning = .Full
+    s.remaining = 5
+    s.first_frame = .None
+}
+
+fn tick_warning(mut s: State, now: u64) -> bool {
+    if s.warning != .Full { return false }
+    let .Some(start) = s.first_frame else { s.first_frame = .Some(now); return true }
+    if now < start || s.remaining == 0 { return false }
+    let elapsed = (now - start) / 1000000000
+    let remaining = if elapsed >= 5 { 0u64 } else { 5u64 - elapsed }
+    if s.remaining == remaining { return false }
+    s.remaining = remaining
+    true
+}
+
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.action != .None { return move cmds }
+    if s.warning != .None {
+        match msg {
+            .Cancel => close_warning(mut s)
+            .Accept => {
+                if s.warning == .Disconnect { s.action = .Disconnect }
+                if s.warning == .Full && !s.busy && !s.full && s.remaining == 0 { s.action = .Full }
+                if s.action != .None { close_warning(mut s) }
+            }
+            .OpenPrivacy => if s.warning == .Full { s.action = .OpenPrivacy }
+            _ => ()
+        }
+        return move cmds
+    }
     if !s.progress.is_empty() && !(msg is .Cancel) { return move cmds }
-    // During Windows setup the connection form is unavailable until both
-    // native checks succeed. Only an explicit installation request can run it.
     if s.prerequisite != .Off {
         match msg {
             .Connect => if s.prerequisite != .Ready { return move cmds }
             .Codex => if s.prerequisite != .Codex { return move cmds }
+            .Scope(_) => if s.prerequisite != .Codex { return move cmds }
+            .Disconnect => if !s.resume { return move cmds }
             .Refresh => if s.prerequisite == .Checking { return move cmds }
             .Cancel => ()
             .CopyDetails => ()
@@ -115,35 +180,41 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
     }
     match move msg {
-        .Page(p) => { s.page = p; s.code = ""; s.failed_paste = false; s.request_full = false }
+        .Page(p) => if !s.pairing { s.page = p }
         .Language(ix) => {
             s.lang = if ix == 1 { "ru" } else if ix == 2 { "uk" } else { "en" }
             s.action = .Language
         }
         .Appearance => s.dark = !s.dark
-        .Website(site) => {
+        .Website(site) => if s.pairing && !s.resume {
             s.site = move site
-            s.code = ""
-            s.failed_paste = false
-            s.request_full = false
+            s.pair_error = ""
+            clear_code(mut s)
         }
-        .Folder(folder) => s.folder = move folder
-        .Paste => s.paste = s.manual
+        .Folder(folder) => if s.pairing && !s.resume { s.folder = move folder; s.pair_error = "" }
+        .Code(change) => if s.pairing && !s.resume && s.manual { edit_code(mut s, change) }
+        .Paste => s.paste = s.pairing && !s.resume && s.manual
         .CopyDetails => s.copy_details = s.install_error != 0
-        .Manual => {
+        .Manual => if s.pairing && !s.resume {
             s.manual = !s.manual
-            s.code = ""
-            s.failed_paste = false
+            s.pair_error = ""
+            clear_code(mut s)
         }
-        .Full => {
-            if s.pairing || s.page == 1 { s.request_full = !s.request_full }
-            else if !s.busy || s.full { s.action = .Full }
+        .Scope(ix) => if s.prerequisite == .Codex { s.all_users = ix == 1 }
+        .Disconnect => if !s.pairing || s.resume { s.warning = .Disconnect }
+        .Accept => ()
+        .OpenPrivacy => ()
+        .Full => if !s.pairing && s.page == 0 {
+            if s.full { s.action = .Full } else { request_full(mut s) }
         }
         .Login => s.action = .Login
         .Cancel => s.action = .Cancel
-        .Browse => s.action = .Browse
+        .Browse => if s.pairing && !s.resume { s.action = .Browse }
         .Refresh => if !s.checking { s.copy_result = .None; s.action = .Refresh }
-        .Connect => if !s.busy && (!s.manual || !s.code.is_empty()) { s.action = .Connect }
+        .Connect => if s.prerequisite == .Ready || can_connect(s) {
+            s.pair_error = ""
+            s.action = .Connect
+        }
         .Codex => if !s.busy && can_install_codex(s) {
             s.copy_result = .None
             s.action = .Codex
@@ -151,15 +222,4 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Update => if !s.busy && s.available { s.action = .Update }
     }
     move cmds
-}
-
-fn pasted(mut s: State, text: str) {
-    let value = text.trim()
-    if value.starts_with("K2.") && value.len() <= 4096 && !value.contains("\n") && !value.contains("\r") {
-        s.code = move value
-        s.failed_paste = false
-    } else {
-        s.code = ""
-        s.failed_paste = true
-    }
 }

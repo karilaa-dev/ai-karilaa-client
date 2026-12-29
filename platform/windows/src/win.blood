@@ -21,20 +21,12 @@ extern service Win {
     fn create(ex: u32, @ptr cls: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
         owner: u64, id: u64, instance: u64, data: u64) -> u64 = "CreateWindowExW"
     fn destroy(w: u64) -> i32 = "DestroyWindow"
-    fn show(w: u64, cmd: i32) -> i32 = "ShowWindow"
     fn language() -> u16 = "GetUserDefaultUILanguage"
-    fn ticks() -> u64 = "GetTickCount64"
-    fn enable(w: u64, enabled: i32) -> i32 = "EnableWindow"
     fn documents(w: u64, folder: i32, token: u64, flags: u32, @ptr mut path: [u16]) -> i32 = "SHGetFolderPathW"
-    fn focus(w: u64) -> u64 = "SetFocus"
     fn active() -> u64 = "GetActiveWindow"
-    fn set(w: u64, @ptr text: [u16]) -> i32 = "SetWindowTextW"
-    fn send(w: u64, msg: u32, wp: u64, lp: u64) -> u64 = "SendMessageW"
     fn alert(w: u64, @ptr text: [u16], @ptr caption: [u16], style: u32) -> i32 = "MessageBoxW"
-    fn font(i: i32) -> u64 = "GetStockObject"
     fn proc(w: u64, index: i32, addr: u64) -> u64 = "SetWindowLongPtrW"
     fn next(mut msg: Msg, w: u64, lo: u32, hi: u32, remove: u32) -> i32 = "PeekMessageW"
-    fn dialog(w: u64, mut msg: Msg) -> i32 = "IsDialogMessageW"
     fn translate(msg: Msg) -> i32 = "TranslateMessage"
     fn dispatch(msg: Msg) -> u64 = "DispatchMessageW"
     fn load_image(h: u64, @ptr path: [u16], typ: u32, w: i32, ht: i32, flags: u32) -> u64 = "LoadImageW"
@@ -89,18 +81,11 @@ fn owner(w: u64) -> u64 needs { Win } {
     if active != 0 { active } else { w }
 }
 
-fn field(owner: u64, cls: str, label: str, id: u64, style: u32, x: i32, y: i32, width: i32, height: i32) -> u64 needs { Win } {
-    let w = Win.create(0, wide(cls), wide(label), 0x50000000 | style, x, y, width, height, owner, id, 0, 0)
-    let _ = Win.send(w, 0x30, Win.font(17), 1)
-    w
-}
-
-fn poll(window: u64, setup: bool) -> u64 needs { Win } {
+fn poll() -> u64 needs { Win } {
     let msg = Msg {}
     while Win.next(mut msg, 0, 0, 0, 1) != 0 {
         if msg.kind == 0x8002 { return msg.w }
         if msg.kind == 0x12 { return 3 }
-        if setup && Win.dialog(window, mut msg) != 0 { continue }
         let _ = Win.translate(msg)
         let _ = Win.dispatch(msg)
     }

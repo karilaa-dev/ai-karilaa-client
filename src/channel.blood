@@ -70,10 +70,10 @@ fn send_frame(mut conn: http.WsConn, mut link: Channel, data: str) -> bool
     } catch { _ => false }
 }
 
-fn handshake(cfg: Config, challenge: str, mut conn: http.WsConn) -> Option<Channel>
+fn handshake(cfg: Config, challenge: str, mut conn: http.WsConn, until: u64) -> Option<Channel>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     try {
-        let event = conn.next_event(http.read_deadline(std.sys.Clock.now(), 10000))?
+        let event = conn.next_event(until)?
         let .Some(ev) = move event else { return .None }
         match move ev {
             .Message(.Text(peer)) => {

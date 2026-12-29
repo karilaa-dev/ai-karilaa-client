@@ -101,10 +101,12 @@ fn finish_scan(mut d: Desktop) needs { std.sys.Process } {
 fn close_panel(mut d: Desktop) needs { ui.WindowHost, std.sys.Process } {
     stop_scan(mut d)
     if d.window.take() is .Some(win) { win.close() }
-    d.model.code = ""
+    panel.clear_code(mut d.model)
     d.model.manual = false
     d.model.failed_paste = false
-    d.model.request_full = false
+    panel.close_warning(mut d.model)
+    d.model.pair_error = ""
+    d.model.all_users = false
     d.model.progress = ""
     d.model.pairing = false
     d.model.wizard = false
@@ -113,12 +115,18 @@ fn close_panel(mut d: Desktop) needs { ui.WindowHost, std.sys.Process } {
     panel.reset_install(mut d.model)
 }
 
-fn open_panel(mut d: Desktop, pairing: bool) -> bool needs { Win, ui.WindowHost, std.sys.Process, std.sys.Env } {
+fn load_defaults(mut d: Desktop) needs { Win, std.sys.Process, std.sys.Env } {
     let saved = try { std.sys.Process.run(core(d.base, "setup-defaults"))?.stdout } catch { _ => "" }
     let defaults = saved.lines()
     let reuse = defaults.len() == 2 && !defaults[0].is_empty() && !defaults[1].is_empty()
     d.model.site = if reuse { defaults[0].clone() } else { "https://aitg.karilaa.dev" }
     d.model.folder = if reuse { defaults[1].clone() } else { at(documents(), "AI KaRiLaA") }
+    d.model.current_site = d.model.site.clone()
+    d.model.current_folder = d.model.folder.clone()
+}
+
+fn open_panel(mut d: Desktop, pairing: bool) -> bool needs { Win, ui.WindowHost, std.sys.Process, std.sys.Env } {
+    load_defaults(mut d)
     d.model.pairing = pairing
     d.model.page = if pairing { 1 } else { 0 }
     let win = panel.open(mut d.model)
@@ -149,6 +157,7 @@ fn step_panel(mut d: Desktop) -> panel.Action needs { ui.WindowHost, std.sys.Pro
     if action == .Browse {
         if choose(owner(d.owner)) is .Some(folder) {
             d.model.folder = move folder
+            d.model.pair_error = ""
             redraw(mut d)
         }
     }
@@ -164,11 +173,12 @@ enum Result { Exit(u8), Cancel }
 fn dialog_task(mut d: Desktop, cmd: std.sys.Command, input: str, browser: bool, label: str) -> Result
     needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let options = std.sys.SpawnOptions.piped()
-    let installing = cmd.args.len() == 1 && cmd.args[0] == "install-codex"
+    let installing = !cmd.args.is_empty() && cmd.args[0] == "install-codex"
     let run = cmd.clone()
     if installing {
         panel.reset_install(mut d.model)
         d.model.install_stage = 1
+        if d.model.wizard && d.model.all_users { run.args.push("--all-users") }
         run.args.push("--progress")
     } else { options.stdout = .Null }
     options.stderr = .Null
@@ -187,9 +197,10 @@ fn dialog_task(mut d: Desktop, cmd: std.sys.Command, input: str, browser: bool, 
         let status = try { child.try_wait()? } catch { _ => { child.abort(); return .Exit(1) } }
         if installing {
             let stage = d.model.install_stage
+            let version = d.model.install_version.clone()
             let elapsed = timer.elapsed_ms() / 1000
             panel.read_install(mut d.model, mut child, mut pending)
-            if stage != d.model.install_stage || elapsed != d.model.install_seconds {
+            if stage != d.model.install_stage || version != d.model.install_version || elapsed != d.model.install_seconds {
                 d.model.install_seconds = elapsed
                 redraw(mut d)
             }

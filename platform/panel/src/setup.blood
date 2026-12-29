@@ -1,23 +1,68 @@
 namespace panel
 
-// Both platforms use the same form. Only the native host starts a worker.
-// The one-time code never appears in a text or accessibility node.
+// Setup is a short, linear flow. Keep its actions anchored while the body
+// scrolls on a small screen or when a translated error needs more space.
+fn setup_window(s: State, mut v: ui.View<Msg>, background: ui.StyleId) {
+    let p = palette(s)
+    let first = s.prerequisite != .Off
+    let divider = v.style(ui.Style { bg: .Some(p.line) })
+    let footer = v.style(ui.Style { bg: .Some(p.card) })
+    v.col("window", ui.Box { h: .Fill, align: .Center, style: background }) { mut v =>
+        v.row("top", ui.Box { w: .Fixed(632.0), h: .Fixed(72.0), align: .Center, gap: 14.0 }) { mut v =>
+            if s.resume {
+                let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.ink) })
+                v.text("brand", "AI KaRiLaA", title)
+            } else {
+                step_label(s, mut v, "requirements", if first { "1" } else { "✓" },
+                    tr(s.lang, "Preparation", "Подготовка", "Підготовка"), first)
+                v.rect("bar", ui.Box { w: .Fixed(44.0), h: .Fixed(1.0), style: divider })
+                step_label(s, mut v, "pair", "2", tr(s.lang, "Connect", "Подключение", "Підключення"), !first)
+            }
+            v.space()
+            language_picker(s, mut v)
+        }
+        v.scroll("content", ui.Box { w: .Fixed(664.0), h: .Fill, gap: 14.0,
+            pad: ui.Insets { left: 16.0, top: 5.0, right: 16.0, bottom: 16.0 } }) { mut v =>
+            if first { prerequisites(s, mut v) }
+            else { setup(s, mut v) }
+        }
+        v.rect("divider", ui.Box { h: .Fixed(1.0), style: divider })
+        v.col("footer", ui.Box { align: .Center, style: footer }) { mut v =>
+            v.row("actions", ui.Box { w: .Fixed(632.0), h: .Fixed(72.0), gap: 10.0, align: .Center }) { mut v =>
+                if first { prerequisite_actions(s, mut v) }
+                else { pairing_actions(s, mut v) }
+            }
+        }
+    }
+}
+
+fn language_picker(s: State, mut v: ui.View<Msg>) {
+    let index: u64 = if s.lang.starts_with("ru") { 1 } else if s.lang.starts_with("uk") { 2 } else { 0 }
+    ui.kit.segments(mut v, "language", ["EN", "РУС", "УКР"], index, 156.0, theme(s)) { ix => Msg.Language(ix) }
+}
+
+fn field_style(s: State, mut v: ui.View<Msg>, key: str) -> ui.FieldSpec {
+    let p = palette(s)
+    let style = v.style(ui.Style {
+        pad: ui.Insets.xy(11.0, 7.0), radius: 8.0, bg: .Some(p.input), color: .Some(p.ink),
+        border_w: 1.0, border: .Some(p.line), focus_for: v.scope_id().child(key),
+    })
+    ui.FieldSpec { style, h: .Fixed(38.0) }
+}
+
 fn connection_field(s: State, mut v: ui.View<Msg>, key: str, label: str, value: str, folder: bool) {
     let p = palette(s)
     let caption = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.ink) })
-    v.col(key, ui.Box { gap: 7.0 }) { mut v =>
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
         v.text("label", label, caption)
         v.row("input", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            let control = v.style(ui.Style {
-                pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(p.input), color: .Some(p.ink),
-                border_w: 1.0, border: .Some(p.line), focus_for: v.scope_id().child("edit"),
-            })
-            v.field("edit", label, value, ui.FieldSpec { style: control }) { move changed =>
+            let spec = field_style(s, mut v, "edit")
+            v.field("edit", label, value, spec) { move changed =>
                 if folder { Msg.Folder(move changed) } else { Msg.Website(move changed) }
             }
             if folder {
                 button(s, mut v, "browse", tr(s.lang, "Choose…", "Выбрать…", "Вибрати…"),
-                    ui.kit.ButtonStyle { radius: 7.0 }, .Browse)
+                    ui.kit.ButtonStyle { kind: .Secondary }, .Browse)
             }
         }
     }
@@ -26,74 +71,64 @@ fn connection_field(s: State, mut v: ui.View<Msg>, key: str, label: str, value: 
 fn setup(s: State, mut v: ui.View<Msg>) {
     let p = palette(s)
     let lang = s.lang
-    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(p.ink) })
     let note = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
     let warn = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.warning) })
-    let card = v.style(ui.Style {
-        bg: .Some(p.card), radius: 12.0, corners: .Squircle, border_w: 1.0, border: .Some(p.line),
-    })
-    v.col("intro", ui.Box { gap: 7.0 }) { mut v =>
-        v.text("title", if s.pairing { tr(lang, "Connect this computer", "Подключить компьютер", "Підключити комп’ютер") }
-            else { tr(lang, "Connection", "Подключение", "Підключення") }, title)
-        if !s.pairing {
-            v.text("change", tr(lang, "Approve again to change the site or default folder.",
-                "При смене сайта или папки подтвердите подключение заново.",
-                "Підтвердьте підключення ще раз, щоб змінити сайт або папку."), note)
+    let problem = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
+    heading(s, mut v, tr(lang, "Connect this computer", "Подключите компьютер", "Підключіть комп’ютер"))
+    let caution = v.style(ui.Style { bg: .Some(p.caution), radius: 9.0 })
+    v.row("notice", ui.Box { style: caution, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+        let risk = if s.full {
+            tr(lang, "Full access is enabled. While the app runs, this website and potentially its owner can run commands and change any files your account can access.",
+                "Полный доступ включён. Пока приложение работает, сайт и, возможно, его владелец могут выполнять команды и менять любые доступные вам файлы.",
+                "Повний доступ увімкнено. Поки застосунок працює, сайт і, можливо, його власник можуть виконувати команди й змінювати всі доступні вам файли.")
+        } else {
+            tr(lang, "While AI KaRiLaA is running, this site and potentially its owner can run commands and access files on your computer.",
+                "Пока AI KaRiLaA работает, сайт и, возможно, его владелец могут выполнять команды и открывать файлы на компьютере.",
+                "Поки AI KaRiLaA працює, сайт і, можливо, його власник можуть виконувати команди й відкривати файли на комп’ютері.")
         }
+        v.text_box("access", risk, .Fill, .Hug, warn)
     }
-    let caution = v.style(ui.Style {
-        bg: .Some(p.caution), pad: ui.Insets.xy(14.0, 11.0), radius: 10.0,
-    })
-    v.col("notice", ui.Box { gap: 3.0, style: caution }) { mut v =>
-        v.text("owner", tr(lang, "While the app is running, the site and potentially its owner",
-            "Пока приложение работает, сайт и, возможно, его владелец",
-            "Поки застосунок працює, сайт і, можливо, його власник"), warn)
-        v.text("access", tr(lang, "can run commands and access files on this computer.",
-            "могут выполнять команды и открывать файлы на компьютере.",
-            "можуть виконувати команди й відкривати файли на комп’ютері."), warn)
-    }
-    v.col("connection", ui.Box { style: card }) { mut v =>
-        v.col("paths", ui.Box { pad: ui.Insets.all(16.0), gap: 14.0 }) { mut v =>
-            connection_field(s, mut v, "site", tr(lang, "Website", "Сайт", "Сайт"), s.site, false)
-            connection_field(s, mut v, "folder", tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), s.folder, true)
-        }
-        ui.kit.divider_h(mut v, "line", theme(s))
-        ui.kit.switch(mut v, "allow", tr(lang, "Enable full access", "Включить полный доступ", "Увімкнути повний доступ"),
-            s.request_full, .Full, theme(s))
-    }
+    connection_field(s, mut v, "site", tr(lang, "Website", "Сайт", "Сайт"), s.site, false)
+    connection_field(s, mut v, "folder", tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), s.folder, true)
     if s.manual {
+        // The focused field handles normal platform shortcuts. These also
+        // allow paste immediately after switching to the manual step.
         v.key(.Char { ch: 118u32 }, ui.Mods { cmd: true }, .Paste)
         v.key(.Char { ch: 118u32 }, ui.Mods { ctrl: true }, .Paste)
-        v.row("one-time", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            let message = if s.failed_paste {
-                tr(lang, "Copy a fresh K2 code and try again.", "Скопируйте новый код K2.", "Скопіюйте новий код K2.")
-            } else if s.code.is_empty() {
-                tr(lang, "Copy a code from Settings → Computers.", "Скопируйте код в «Настройки → Компьютеры».",
-                    "Скопіюйте код у «Налаштування → Комп’ютери».")
-            } else {
-                tr(lang, "Code pasted", "Код вставлен", "Код вставлено")
+        let caption = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.ink) })
+        v.col("one-time", ui.Box { gap: 6.0 }) { mut v =>
+            v.text("label", tr(lang, "Linking code from Settings → Computers", "Код из раздела «Настройки → Компьютеры»",
+                "Код із розділу «Налаштування → Комп’ютери»"), caption)
+            v.row("input", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                let spec = field_style(s, mut v, "code")
+                v.text_field("code", tr(lang, "Enter or paste a K2 code", "Введите или вставьте код K2",
+                    "Введіть або вставте код K2"), s.code_display, spec) { move change => Msg.Code(move change) }
+                button(s, mut v, "paste", tr(lang, "Paste", "Вставить", "Вставити"),
+                    ui.kit.ButtonStyle { kind: .Secondary }, .Paste)
             }
-            v.text_box("hint", message, .Fill, .Hug, if s.failed_paste { warn } else { note })
-            button(s, mut v, "paste", tr(lang, "Paste code", "Вставить код", "Вставити код"),
-                ui.kit.ButtonStyle { radius: 7.0 }, .Paste)
         }
-    } else if s.busy {
-        v.text("busy", tr(lang, "Wait for active chats to finish before reconnecting.",
-            "Дождитесь завершения работы в чатах.", "Дочекайтеся завершення роботи в чатах."), note)
-    } else {
-        v.text("browser", tr(lang, "Approve the connection in your browser within three minutes.",
+    } else if s.pair_error.is_empty() {
+        v.text_box("browser", tr(lang, "Approve the connection in your browser within three minutes.",
             "Подтвердите подключение в браузере в течение трёх минут.",
-            "Підтвердьте підключення в браузері протягом трьох хвилин."), note)
+            "Підтвердьте підключення в браузері протягом трьох хвилин."), .Fill, .Hug, note)
     }
-    v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        let swap = if s.manual { tr(lang, "Use browser", "Через браузер", "Через браузер") }
-            else { tr(lang, "Use a code", "Ввести код", "Ввести код") }
-        button(s, mut v, "alternate", swap, ui.kit.ButtonStyle { kind: .Ghost }, .Manual)
-        v.space()
-        button(s, mut v, "cancel", tr(lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, .Cancel)
-        let label = if s.manual { tr(lang, "Connect", "Подключить", "Підключити") }
-            else { tr(lang, "Open website", "Открыть сайт", "Відкрити сайт") }
-        let disabled = s.busy || s.site.trim().is_empty() || s.folder.trim().is_empty() || s.manual && s.code.is_empty()
-        button(s, mut v, "connect", label, ui.kit.ButtonStyle { kind: .Primary, radius: 7.0, disabled }, .Connect)
+    if !s.pair_error.is_empty() { v.text_box("error", s.pair_error, .Fill, .Hug, problem) }
+    else if s.manual && (s.failed_paste || (s.code.len() >= 3 && !s.code.starts_with("K2."))) {
+        v.text_box("error", tr(lang, "Use a code that starts with K2.", "Код должен начинаться с K2.",
+            "Код має починатися з K2."), .Fill, .Hug, problem)
     }
+}
+
+fn pairing_actions(s: State, mut v: ui.View<Msg>) {
+    let lang = s.lang
+    let swap = if s.manual { tr(lang, "Use browser", "Через браузер", "Через браузер") }
+        else { tr(lang, "Use a code", "Ввести код", "Ввести код") }
+    button(s, mut v, "alternate", swap, ui.kit.ButtonStyle { kind: .Ghost }, .Manual)
+    v.space()
+    button(s, mut v, "cancel", tr(lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, .Cancel)
+    let label = if s.manual { tr(lang, "Connect", "Подключить", "Підключити") }
+        else { tr(lang, "Open website", "Открыть сайт", "Відкрити сайт") }
+    let disabled = !can_connect(s)
+    if !disabled { v.key(.Enter, ui.Mods {}, .Connect) }
+    button(s, mut v, "connect", label, ui.kit.ButtonStyle { kind: .Primary, disabled }, .Connect)
 }

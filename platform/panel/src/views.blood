@@ -94,19 +94,9 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
             if !s.client_version.is_empty() { v.text("version", s.client_version, label) }
         }
         v.spacer("top", .Fill, .Fixed(12.0))
-        if s.wizard {
-            let first = s.prerequisite != .Off
-            step_label(s, mut v, "requirements", "1", tr(s.lang, "This PC", "Этот ПК", "Цей ПК"), first)
-            if !s.resume {
-                step_label(s, mut v, "connect", "2", tr(s.lang, "Connection", "Подключение", "Підключення"), !first)
-            }
-        } else {
-            if !s.pairing {
-                navigation(s, mut v, 0, "gearshape.fill", 0x787984, tr(s.lang, "General", "Основные", "Основні"))
-            }
-            navigation(s, mut v, 1, "link", if s.dark { 0x045ede } else { 0x056dff }, tr(s.lang, "Connection", "Подключение", "Підключення"))
-            navigation(s, mut v, 2, "square.and.arrow.down", 0x36a063, tr(s.lang, "Updates", "Обновления", "Оновлення"))
-        }
+        navigation(s, mut v, 0, "gearshape.fill", 0x787984, tr(s.lang, "General", "Основные", "Основні"))
+        navigation(s, mut v, 1, "link", if s.dark { 0x045ede } else { 0x056dff }, tr(s.lang, "Connection", "Подключение", "Підключення"))
+        navigation(s, mut v, 2, "square.and.arrow.down", 0x36a063, tr(s.lang, "Updates", "Обновления", "Оновлення"))
         v.spacer("flex", .Fill, .Fill)
         v.col("language", ui.Box { pad: ui.Insets.xy(6.0, 0.0), gap: 10.0 }) { mut v =>
             if s.busy {
@@ -114,8 +104,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
                 v.text("busy", tr(s.lang, "In use by a chat", "Выполняется запрос", "Виконується запит"), activity)
             }
             v.text("label", tr(s.lang, "Language", "Язык", "Мова"), label)
-            let index: u64 = if s.lang.starts_with("ru") { 1 } else if s.lang.starts_with("uk") { 2 } else { 0 }
-            ui.kit.segments(mut v, "language", ["EN", "РУС", "УКР"], index, 174.0, theme(s)) { ix => Msg.Language(ix) }
+            language_picker(s, mut v)
         }
     }
 }
@@ -145,7 +134,6 @@ fn section(s: State, mut v: ui.View<Msg>, key: str, text: str) {
 
 fn general(s: State, mut v: ui.View<Msg>) {
     let p = palette(s)
-    let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
     let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let card = settings_card(s, mut v)
     let t = theme(s)
@@ -155,21 +143,15 @@ fn general(s: State, mut v: ui.View<Msg>) {
         line(s, mut v, "theme-line")
         ui.kit.switch(mut v, "theme", tr(s.lang, "Dark appearance", "Тёмная тема", "Темна тема"), s.dark, .Appearance, t)
     }
-    section(s, mut v, "connection", tr(s.lang, "Connection", "Подключение", "Підключення"))
-    v.col("paths", ui.Box { style: card }) { mut v =>
-        v.row("site", ui.Box { pad: ui.Insets.xy(16.0, 12.0), gap: 12.0, align: .Center }) { mut v =>
-            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
-                v.text("url", s.current_site, title)
-                v.text("folder", s.current_folder, note)
-            }
-            button(s, mut v, "change", tr(s.lang, "Change…", "Изменить…", "Змінити…"), ui.kit.ButtonStyle {}, .Page(1))
-        }
-    }
     section(s, mut v, "permissions", tr(s.lang, "Access", "Доступ", "Доступ"))
-    v.col("access", ui.Box { style: card }) { mut v =>
+    let paused = s.busy && !s.full
+    let access = if paused { v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(p.card),
+        border: .Some(p.line), border_w: 1.0, opacity: 0.52 }) } else { card }
+    v.col("access", ui.Box { style: access }) { mut v =>
+        if paused { v.describe(ui.DISABLED, "") }
         ui.kit.switch(mut v, "full", tr(s.lang, "Allow Full access mode", "Разрешить полный доступ", "Дозволити повний доступ"), s.full, .Full, t)
     }
-    let help = if s.busy && !s.full {
+    let help = if paused {
         tr(s.lang, "Wait for active chats to finish before enabling Full access.",
             "Дождитесь завершения работы в чатах, чтобы включить полный доступ.",
             "Дочекайтеся завершення роботи в чатах, щоб увімкнути повний доступ.")
@@ -201,6 +183,34 @@ fn update_row(s: State, mut v: ui.View<Msg>, name: str, version: str, available:
     }
 }
 
+fn connection(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let linked = v.style(ui.Style { color: .Some(p.positive), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    let card = settings_card(s, mut v)
+    heading(s, mut v, tr(s.lang, "Connection", "Подключение", "Підключення"))
+    v.col("connection", ui.Box { style: card }) { mut v =>
+        v.col("site", ui.Box { pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+            v.text("label", tr(s.lang, "Linked website", "Привязанный сайт", "Пов’язаний сайт"), linked)
+            v.text_box("value", s.current_site, .Fill, .Hug, title)
+        }
+        line(s, mut v, "divider")
+        v.col("folder", ui.Box { pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+            v.text("label", tr(s.lang, "Default folder", "Папка по умолчанию", "Типова папка"), note)
+            v.text_box("value", s.current_folder, .Fill, .Hug, title)
+        }
+    }
+    v.text_box("help", tr(s.lang,
+        "You can link one website at a time. Disconnect this computer before connecting to another site.",
+        "Можно подключить только один сайт. Чтобы выбрать другой, сначала отключите компьютер.",
+        "Можна підключити лише один сайт. Щоб вибрати інший, спочатку від’єднайте комп’ютер."), .Fill, .Hug, note)
+    v.row("actions", ui.Box {}) { mut v =>
+        button(s, mut v, "disconnect", tr(s.lang, "Disconnect…", "Отключить…", "Від’єднати…"),
+            ui.kit.ButtonStyle { kind: .Secondary }, .Disconnect)
+    }
+}
+
 fn updates(s: State, mut v: ui.View<Msg>) {
     let p = palette(s)
     let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
@@ -228,6 +238,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let p = palette(s)
     let background = v.style(ui.Style { bg: .Some(p.bg) })
     v.key(.Escape, ui.Mods {}, .Cancel)
+    if s.warning != .None { warning(s, mut v, background); return }
     if !s.progress.is_empty() && s.prerequisite == .Off {
         let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
         v.col("progress", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center, style: background }) { mut v =>
@@ -239,14 +250,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         }
         return
     }
+    if s.pairing { setup_window(s, mut v, background); return }
     v.row("window", ui.Box { h: .Fill, style: background }) { mut v =>
         sidebar(s, mut v)
         let separator = v.style(ui.Style { bg: .Some(p.line) })
         v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: separator })
         v.scroll("content", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(28.0) }) { mut v =>
-            if s.prerequisite != .Off { prerequisites(s, mut v) }
-            else if s.page == 2 { updates(s, mut v) }
-            else if s.pairing || s.page == 1 { setup(s, mut v) }
+            if s.page == 2 { updates(s, mut v) }
+            else if s.page == 1 { connection(s, mut v) }
             else { general(s, mut v) }
         }
     }

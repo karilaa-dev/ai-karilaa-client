@@ -61,6 +61,7 @@ fn setup_message(code: u8) -> str {
         58 => "The website is unavailable (HTTP 5xx). Try again later.",
         59 => "Unexpected pairing response. Check the website address.",
         60 => "The website does not accept this request (HTTP 415).",
+        75 => "This computer is already linked or pairing. Disconnect first.",
         _ => "Pairing failed. Please try again.",
     }
 }
@@ -137,4 +138,43 @@ test "website copied from the computer settings page" {
     assert setup_origin("https://ai.example.org:70000/").is_empty()
     assert setup_origin("/chat/?view=computers").is_empty()
     assert setup_origin("https://ai.example.org\nbad").is_empty()
+}
+
+fn paired_with(home: str, cfg: Config) -> bool needs { std.sys.Fs } {
+    if read_config(home) is .Some(current) { return current.Peer == cfg.Peer }
+    false
+}
+
+// Drop local authority first, even without a network or a working Codex CLI.
+// A fresh encrypted handshake lets the website remove only this registration.
+// A previous site must never receive capabilities or commands during unlink.
+fn disconnect(home: str, path: str) -> u8
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.os.Libc, std.sys.Stdio } {
+    let saved = read_config(home)
+    try {
+        if std.sys.Fs.exists(path)? { std.os.unlink(path)? }
+    } catch { _ => return 49 }
+    if saved is .Some(cfg) && !notify_disconnect(cfg) {
+        try { std.sys.Stdio.write_out("offline\n")? } catch { _ => () }
+    }
+    0
+}
+
+fn notify_disconnect(cfg: Config) -> bool
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let challenge = try { std.enc.base64_str(std.sys.Random.bytes(32)?.view_of(), .Standard) } catch { _ => return false }
+    let until = http.read_deadline(std.sys.Clock.now(), 4500)
+    let conn = try { dial_client(cfg, challenge, 3000)? } catch { _ => return false }
+    defer conn.abort()
+    let .Some(link) = handshake(cfg, challenge, mut conn, until) else { return false }
+    let .Some(frame) = seal_frame(mut link.outbound, "{\"action\":\"disconnect\"}") else { return false }
+    try {
+        conn.send_text(frame, until)?
+        let response = conn.next_event(until)?
+        let .Some(ev) = move response else { return false }
+        match move ev {
+            .Message(.Text(reply)) => (open_frame(mut link.inbound, reply) ?? "") == "{\"action\":\"revoke\"}",
+            _ => false,
+        }
+    } catch { _ => false }
 }

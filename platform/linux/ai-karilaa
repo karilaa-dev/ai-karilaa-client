@@ -14,7 +14,7 @@ accepted() { [[ $1 =~ ^(y|Y|yes|Yes|да|так)$ ]]; }
 usage() {
   cat <<'HELP'
 ai-karilaa status | version | start | stop | restart
-ai-karilaa pair
+ai-karilaa pair | disconnect
 ai-karilaa access
 ai-karilaa update [--check]
 ai-karilaa codex version | codex update
@@ -71,22 +71,50 @@ full_enabled() {
   [[ -f access.env ]] && grep -Fxq 'AI_KARILAA_OPTIONS=--enable-full-access' access.env
 }
 
-pair() {
-  local server code folder name allow saved status
-  local default_server=https://aitg.karilaa.dev default_folder=$HOME/.ai-karilaa
-  local -a defaults
-  if saved=$(./core/ka-client setup-defaults </dev/null) && [[ -n $saved ]]; then
-    mapfile -t defaults <<< "$saved"
-    if [[ ${#defaults[@]} == 2 && -n ${defaults[0]} && ${defaults[1]} == /* &&
-          ${defaults[0]} != *[[:cntrl:]]* && ${defaults[1]} != *[[:cntrl:]]* ]]; then
-      default_server=${defaults[0]}
-      default_folder=${defaults[1]}
-    fi
+require_unpaired() {
+  if ./core/ka-client status; then
+    say 'Already paired. Run ai-karilaa disconnect before connecting to another website.' \
+        'Компьютер уже подключён. Перед подключением к другому сайту выполните ai-karilaa disconnect.' \
+        'Комп’ютер уже підключено. Перед підключенням до іншого сайту виконайте ai-karilaa disconnect.' >&2
+    printf '\n' >&2
+    exit 75
+  else
+    [[ $? == 42 ]] || exit 1
   fi
-  say 'Only connect to a trusted website using your own account. While active, this client lets the site and potentially its owner read files and run commands on this computer. Auto uses the Codex sandbox. Full access is off by default.' \
-      'Подключайте только свой аккаунт на сайте, которому доверяете. Пока клиент работает, сайт и, возможно, его владелец смогут читать файлы и выполнять команды на компьютере. «Авто» использует песочницу Codex. Полный доступ по умолчанию выключен.' \
-      'Підключайте лише власний обліковий запис на сайті, якому довіряєте. Поки клієнт працює, сайт і, можливо, його власник зможуть читати файли й виконувати команди на комп’ютері. «Авто» використовує пісочницю Codex. Повний доступ типово вимкнено.'
+}
+
+disconnect() {
+  local result
+  # Stop the entire worker cgroup, including any in-flight commands, before
+  # deleting credentials. A fresh pair enables login startup again.
+  systemctl --user stop "$unit"
+  result=$(./core/ka-client disconnect) || return "$?"
+  systemctl --user disable "$unit"
+  say 'Disconnected. Use ai-karilaa pair to connect again.' \
+      'Компьютер отключён. Для подключения выполните ai-karilaa pair.' \
+      'Комп’ютер відключено. Для підключення виконайте ai-karilaa pair.'
   printf '\n'
+  if [[ $result == offline ]]; then
+    say 'Could not notify the website. Remove this computer in Settings → Computers.' \
+        'Не удалось уведомить сайт. Удалите компьютер в разделе «Настройки → Компьютеры».' \
+        'Не вдалося сповістити сайт. Видаліть комп’ютер у розділі «Налаштування → Комп’ютери».'
+    printf '\n'
+  fi
+}
+
+pair() {
+  local server code folder name allow status
+  local default_server=https://aitg.karilaa.dev default_folder=$HOME/.ai-karilaa
+  say 'Only connect to a trusted website using your own account. While active, this client lets the site and potentially its owner read files and run commands on this computer. Auto uses the Codex sandbox.' \
+      'Подключайте только свой аккаунт на сайте, которому доверяете. Пока клиент работает, сайт и, возможно, его владелец смогут читать файлы и выполнять команды на компьютере. «Авто» использует песочницу Codex.' \
+      'Підключайте лише власний обліковий запис на сайті, якому довіряєте. Поки клієнт працює, сайт і, можливо, його власник зможуть читати файли й виконувати команди на комп’ютері. «Авто» використовує пісочницю Codex.'
+  printf '\n'
+  if full_enabled; then
+    say 'Full access is enabled for this app. To turn it off, cancel and run ai-karilaa access.' \
+        'В приложении включён полный доступ. Для отключения отмените подключение и выполните ai-karilaa access.' \
+        'У застосунку ввімкнено повний доступ. Щоб вимкнути, скасуйте підключення й виконайте ai-karilaa access.'
+    printf '\n'
+  fi
   read -r -p "$(say 'Website' 'Сайт' 'Сайт') [$default_server]: " server
   server=${server:-"$default_server"}
   read -r -p "$(say 'Default folder' 'Папка по умолчанию' 'Типова папка') [$default_folder]: " folder
@@ -123,7 +151,7 @@ pair() {
     printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup)
   }
   unset code
-  install -m 600 /dev/null access.env
+  [[ -e access.env ]] || install -m 600 /dev/null access.env
 }
 
 toggle_access() {
@@ -144,7 +172,7 @@ toggle_access() {
   trap 'rm -f -- "$file"' EXIT
   printf 'AI_KARILAA_OPTIONS=%s\n' "$option" > "$file"
   mv -- "$file" access.env
-  systemctl --user restart ai-karilaa.service
+  systemctl --user try-restart "$unit"
 }
 
 # Only render the worker's bounded status events. Never echo arbitrary installer
@@ -237,7 +265,11 @@ if [[ $# == 1 ]]; then
     version|--version|-v) printf 'AI KaRiLaA %s\n' "$(<VERSION)" ;;
     status)
       printf 'AI KaRiLaA %s\n' "$(<VERSION)"
-      if ./core/ka-client status; then echo 'Paired'; else echo 'Pair with ai-karilaa pair'; fi
+      if saved=$(./core/ka-client setup-defaults); then
+        printf 'Paired · %s\n' "${saved%%$'\n'*}"
+      else
+        echo 'Pair with ai-karilaa pair'
+      fi
       if systemctl --user is-active --quiet "$unit"; then echo 'Running'; else echo 'Stopped'; fi
       if full_enabled; then echo 'Full access enabled'; else echo 'Full access disabled'; fi
       if version=$(./core/ka-client codex-version); then printf 'Codex %s\n' "$version"; else echo 'Use ai-karilaa codex update'; fi ;;
@@ -248,14 +280,17 @@ if [[ $# == 1 ]]; then
       update_codex setup ;;
     setup|pair)
       if [[ $1 == setup && $PWD != "$HOME/.local/lib/ai-karilaa" ]]; then
+        require_unpaired
         pair # The installer holds the lock and will activate the staged unit.
       else
         lock_installation
+        require_unpaired
         ./core/ka-client check
         pair
         systemctl --user enable "$unit"
         systemctl --user restart "$unit"
       fi ;;
+    disconnect) lock_installation; disconnect ;;
     access) lock_installation; toggle_access ;;
     update) exec ./update.sh ;;
     *) usage >&2; exit 2 ;;

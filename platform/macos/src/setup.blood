@@ -1,9 +1,5 @@
 namespace status
 
-fn ensure_codex(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
-    invoke(exe, "check") || codex_update(app, exe, lang)
-}
-
 fn computer_name(host: str) -> str {
     let name = if host.ends_with(".local") { host[0..host.len()-6].trim() } else { host.trim() }
     if name.is_empty() || name.len() > 80 { return "Mac" }
@@ -82,6 +78,9 @@ fn setup_error(lang: str, status: u8) -> str {
         60 => tr(lang, "The server rejected the request format (HTTP 415). Check that the server supports this client.",
             "Сервер не принял формат запроса (HTTP 415). Убедитесь, что сервер поддерживает эту версию клиента.",
             "Сервер не прийняв формат запиту (HTTP 415). Перевірте, чи підтримує сервер цю версію клієнта."),
+        75 => tr(lang, "This Mac is already connected. Disconnect it in Settings before linking another website.",
+            "Этот Mac уже подключён. Отключите его в настройках перед подключением другого сайта.",
+            "Цей Mac уже підключено. Від’єднайте його в параметрах перед підключенням іншого сайту."),
         _ => tr(lang, "Couldn’t finish setup. Reopen AI KaRiLaA and try again.",
             "Не удалось завершить настройку. Снова откройте AI KaRiLaA и повторите попытку.",
             "Не вдалося завершити налаштування. Знову відкрийте AI KaRiLaA та повторіть спробу."),
@@ -108,32 +107,136 @@ fn verify_setup() -> bool {
     true
 }
 
-/// The worker has already stopped for site changes. A failed re-pair leaves
-/// the old pairing intact, with Full access off even if the user cancels.
-fn pair(app: Obj, exe: str, target: Obj, mut s: panel.State) -> bool
-    needs { Cocoa, std.sys.Process, std.sys.Env, std.os.Libc } {
+// A failed custom override cannot be repaired by installing another CLI.
+fn checked_codex(mut s: panel.State, code: u8, custom: bool, install: bool) {
+    s.install_error = 0
+    if code == 0 {
+        s.prerequisite = .Ready
+    } else if code == 43 && !custom {
+        s.prerequisite = .Codex
+        if install { s.install_error = 43 }
+    } else {
+        s.prerequisite = .Blocked
+        s.install_error = if code == 43 { 45 } else { 48 }
+    }
+}
+
+// Stay in one Blood UI window while the worker checks, installs and connects.
+// Only the app can start a pair, and only after a successful CLI check.
+fn requirements(mut window: panel.Window, mut s: panel.State, exe: str, install: bool) -> bool
+    needs { Cocoa, ui.WindowHost, std.sys.Process, std.sys.Env } {
+    panel.reset_install(mut s)
+    if install {
+        let label = tr(s.lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…")
+        let code = panel_task(mut window, mut s, exe, "install-codex", label, "")
+        if code == 130 { return false }
+        if code != 0 {
+            s.prerequisite = if code == 45 || code == 48 { .Blocked } else { .Codex }
+            s.install_error = code
+            window.redraw()
+            return true
+        }
+        panel.reset_install(mut s)
+    }
+    s.prerequisite = .Checking
+    let label = tr(s.lang, "Checking Codex CLI…", "Проверка Codex CLI…", "Перевірка Codex CLI…")
+    let code = panel_task(mut window, mut s, exe, "check", label, "")
+    if code == 130 { return false }
+    checked_codex(mut s, code, std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some(), install)
+    read_versions(exe, mut s)
+    window.redraw()
+    true
+}
+
+fn pair(mut window: panel.Window, mut s: panel.State, exe: str) -> u8
+    needs { Cocoa, std.sys.Process, std.sys.Env, ui.WindowHost } {
     let site = s.site.trim()
     let folder = s.folder.trim()
-    let lang = s.lang
     let computer = computer_name(try { std.sys.Env.hostname()? } catch { _ => "" })
-    if site.is_empty() || site.contains("\n") || site.contains("\r") { notify(setup_error(lang, 44)); return false }
-    if !folder.starts_with("/") || folder.contains("\n") || folder.contains("\r") { notify(setup_error(lang, 46)); return false }
+    if site.is_empty() || site.contains("\n") || site.contains("\r") { return 44 }
+    if !folder.starts_with("/") || folder.contains("\n") || folder.contains("\r") { return 46 }
     let data = setup_input(site, s.code, computer, folder, s.manual)
-    if data.is_empty() { notify(setup_error(lang, 45)); return false }
-    if !ensure_codex(app, exe, lang) { return false }
-    let allow = s.request_full
-    s.request_full = false
-    if allow && !authorize(app, target, lang) { return false }
-    s.code = ""
-    let label = if s.manual { tr(lang, "Connecting…", "Подключение…", "Підключення…") }
-        else { tr(lang, "Approve this Mac in your browser…", "Подтвердите подключение в браузере…", "Підтвердьте підключення в браузері…") }
-    let result = progress_code(app, exe, "setup", label, data, .Some(target))
-    if result == 0 {
-        save("AllowFullAccess", if allow { "yes" } else { "no" })
-        return true
-    }
+    if data.is_empty() { return 45 }
+    panel.clear_code(mut s)
+    let label = if s.manual { tr(s.lang, "Connecting…", "Подключение…", "Підключення…") }
+        else { tr(s.lang, "Approve this Mac in your browser…", "Подтвердите подключение в браузере…", "Підтвердьте підключення в браузері…") }
+    panel_task(mut window, mut s, exe, "setup", label, data)
+}
+
+fn setup(app: Obj, exe: str, home: str, paired: bool) -> bool
+    needs { Cocoa, std.sys.Process, std.sys.Env, ui.WindowHost } {
+    let s = read_settings(exe, home, true)
+    s.resume = paired
+    s.prerequisite = .Checking
     Cocoa.activate(app, true)
-    if result == 130 || (result >= 52 && result <= 55) { s.manual = true }
-    if result != 130 { notify(setup_error(lang, result)) }
-    false
+    let window = panel.open(mut s)
+    defer window.close()
+    if !window.valid() { window_failed(s.lang); return false }
+    if !requirements(mut window, mut s, exe, false) { return false }
+    loop {
+        let pool = Cocoa.new_obj(Cocoa.pool_class())
+        defer Cocoa.drain(pool)
+        let action = window.step(mut s)
+        if action == .None { continue }
+        window.redraw()
+        if action == .Cancel { return false }
+        if action == .Language { save("ClientLanguage", s.lang); continue }
+        if action == .Disconnect && s.resume {
+            if disconnect(exe, s.lang) {
+                s.resume = false
+                s.pair_error = ""
+                panel.clear_code(mut s)
+            }
+            continue
+        }
+        if s.prerequisite != .Off {
+            if action == .Connect && s.prerequisite == .Ready {
+                if s.resume { return true }
+                s.prerequisite = .Off
+            } else if action == .Refresh || (action == .Codex && s.prerequisite == .Codex) {
+                if !requirements(mut window, mut s, exe, action == .Codex) { return false }
+            }
+            continue
+        }
+        if action == .Browse { choose_folder(mut s); continue }
+        if action != .Connect || s.resume { continue }
+        s.pair_error = ""
+        let code = pair(mut window, mut s, exe)
+        if code == 0 { return true }
+        if code == 130 {
+            // Cancel the browser handoff without making the user repeat setup.
+            if !window.valid() { return false }
+            s.manual = true
+            continue
+        }
+        Cocoa.activate(app, true)
+        if code == 43 {
+            if !requirements(mut window, mut s, exe, false) { return false }
+            continue
+        }
+        if code >= 52 && code <= 55 { s.manual = true }
+        s.pair_error = setup_error(s.lang, code)
+    }
+}
+
+test "macOS pairing preserves browser and manual separation" {
+    assert verify_setup()
+    for lang in ["en", "ru", "uk"] {
+        assert setup_error(lang, 75) != setup_error(lang, 1)
+    }
+}
+
+test "macOS Codex repair keeps the current connection and the app-wide mode" {
+    let s = panel.State { resume: true, pairing: true, wizard: true, site: "https://test.invalid", full: true }
+    checked_codex(mut s, 43, false, false)
+    assert s.prerequisite == .Codex && s.install_error == 0
+    checked_codex(mut s, 43, false, true)
+    assert s.prerequisite == .Codex && s.install_error == 43
+    checked_codex(mut s, 43, true, false)
+    assert s.prerequisite == .Blocked && s.install_error == 45
+    checked_codex(mut s, 1, false, false)
+    assert s.prerequisite == .Blocked && s.install_error == 48
+    checked_codex(mut s, 0, false, false)
+    assert s.prerequisite == .Ready && s.install_error == 0
+    assert s.resume && s.site == "https://test.invalid" && s.full
 }

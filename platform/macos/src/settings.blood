@@ -10,10 +10,10 @@ fn read_settings(exe: str, home: str, pairing: bool) -> panel.State needs { Coco
     let defaults = try { std.sys.Process.run(command(exe, "setup-defaults"))?.stdout } catch { _ => "" }
     previous_settings(defaults, mut site, mut path)
     let s = panel.State {
-        lang: language(), site: move site, folder: move path, pairing,
-        dark: pref("Appearance") != "light", full: !pairing && pref("AllowFullAccess") == "yes",
+        lang: language(), site: move site, folder: move path, pairing, wizard: pairing,
+        dark: pref("Appearance") != "light", full: pref("AllowFullAccess") == "yes",
     }
-    read_versions(exe, mut s)
+    if !pairing { read_versions(exe, mut s) }
     s
 }
 
@@ -45,17 +45,29 @@ fn choose_folder(mut s: panel.State) needs { Cocoa } {
     }
 }
 
-fn codex_update(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
-    let alert = Cocoa.new_obj(Cocoa.alerts())
-    defer Cocoa.release(alert)
-    Cocoa.title(alert, ns(tr(lang, "Install or update Codex CLI?", "Установить или обновить Codex CLI?", "Установити чи оновити Codex CLI?")))
-    Cocoa.detail(alert, ns(tr(lang, "Run OpenAI’s installer from chatgpt.com for this account. It may update your command search path.",
-        "Запустить установщик OpenAI с chatgpt.com для этой учётной записи. Он может изменить переменную PATH.",
-        "Запустити інсталятор OpenAI з chatgpt.com для цього облікового запису. Він може змінити змінну PATH.")))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Continue", "Продолжить", "Продовжити")))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
-    if Cocoa.modal(alert) != 1000 { return false }
-    install_codex(app, exe, lang)
+fn window_failed(lang: str) needs { Cocoa } {
+    notify(tr(lang, "Could not open the window. A Metal display is required.",
+        "Не удалось открыть окно. Нужна поддержка Metal.",
+        "Не вдалося відкрити вікно. Потрібна підтримка Metal."))
+}
+
+// The worker, if any, is already stopped. Re-pair only after the local
+// credential has been deleted, including when the old website is offline.
+fn disconnect(exe: str, lang: str) -> bool needs { std.sys.Process, Cocoa } {
+    let response = try { std.sys.Process.run(command(exe, "disconnect"))?.stdout.trim() } catch {
+        _ => {
+            notify(tr(lang, "Couldn’t remove the saved connection. Check your permissions and try again.",
+                "Не удалось удалить подключение. Проверьте права доступа и повторите попытку.",
+                "Не вдалося видалити підключення. Перевірте права доступу й повторіть спробу."))
+            return false
+        }
+    }
+    if response == "offline" {
+        notify(tr(lang, "This Mac is disconnected. Remove it from Settings → Computers on the old website when it’s reachable.",
+            "Этот Mac отключён. Когда старый сайт станет доступен, удалите Mac в разделе «Настройки → Компьютеры».",
+            "Цей Mac від'єднано. Коли попередній сайт стане доступним, видаліть Mac у розділі «Параметри → Комп’ютери»."))
+    }
+    true
 }
 
 @derive(Copy)
@@ -69,65 +81,60 @@ fn translate(tray: Tray, lang: str) needs { Cocoa } {
 }
 
 @derive(Copy, Eq)
-enum Outcome { Cancel, Connect, Restart, Quit }
+enum Outcome { Cancel, Disconnect, Restart, Quit }
 
 /// Blood UI owns the native event pump while its window is open. Keep
 /// refreshing the status item from the worker, including during update checks.
-fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
-    mut worker: std.sys.IoChild, tray: Option<Tray>) -> Outcome
+fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
+    mut worker: std.sys.IoChild, item: Tray) -> Outcome
     needs { Cocoa, std.sys.Process, ui.WindowHost } {
     let service = Cocoa.login(Cocoa.services())
     s.login = Cocoa.login_status(service) == 1
     Cocoa.activate(app, true)
     let window = panel.open(mut s)
     defer window.close()
+    defer panel.close_warning(mut s)
     defer save("Appearance", if s.dark { "dark" } else { "light" })
-    if !window.valid() {
-        notify(tr(s.lang, "Could not open the settings window. A Metal display is required.",
-            "Не удалось открыть настройки. Нужна поддержка Metal.",
-            "Не вдалося відкрити параметри. Потрібна підтримка Metal."))
-        return .Cancel
-    }
+    if !window.valid() { window_failed(s.lang); return .Cancel }
     loop {
         // Keep the network lookup out of the UI thread, and cancel on close.
         let probe = try { std.sys.spawn_io(command(exe, "settings"), std.sys.SpawnOptions.piped())? } catch { _ => return .Cancel }
         defer probe.abort()
         probe.close_stdin()
         s.checking = true
-        if tray is .Some(item) { panel_updates(item, s) }
+        panel_updates(item, s)
         window.redraw()
         loop {
             let pool = Cocoa.new_obj(Cocoa.pool_class())
             defer Cocoa.drain(pool)
-            if tray is .Some(item) {
-                let active = pipe_flag(mut worker, s.busy)
-                if active != s.busy {
-                    s.busy = active
-                    activity(item.button, active, s.lang)
-                    panel_updates(item, s)
-                    window.redraw()
-                }
-                Cocoa.check(item.login, if s.login { 1 } else { 0 })
-                if selected(item.refresh) && !s.checking { break }
-                Cocoa.enabled(item.access, s.full || !s.busy)
-                if selected(item.close) { return .Quit }
-                if selected(item.settings) { Cocoa.activate(app, true) }
-                if selected(item.login) {
-                    toggle_login(service, s.lang)
-                    s.login = Cocoa.login_status(service) == 1
-                    window.redraw()
-                }
-                if selected(item.update) && !s.busy && s.available && update_app(app, exe, resources, s.lang, false) { return .Quit }
-                if selected(item.access) {
-                    if s.full || (!s.busy && authorize(app, target, s.lang)) {
-                        s.full = !s.full
-                        save("AllowFullAccess", if s.full { "yes" } else { "no" })
-                        return .Restart
-                    }
-                }
-                let done = try { worker.try_wait()?.is_some() } catch { _ => true }
-                if done { return .Cancel }
+            let active = pipe_flag(mut worker, s.busy)
+            if active != s.busy {
+                s.busy = active
+                activity(item.button, active, s.lang)
+                panel_updates(item, s)
+                window.redraw()
             }
+            Cocoa.check(item.login, if s.login { 1 } else { 0 })
+            if selected(item.refresh) && !s.checking { break }
+            Cocoa.enabled(item.access, s.full || !s.busy)
+            if selected(item.close) { return .Quit }
+            if selected(item.settings) { Cocoa.activate(app, true) }
+            if selected(item.login) {
+                toggle_login(service, s.lang)
+                s.login = Cocoa.login_status(service) == 1
+                window.redraw()
+            }
+            if selected(item.update) && !s.busy && s.available && update_app(app, exe, resources, s.lang, false) { return .Quit }
+            if selected(item.access) {
+                if s.full {
+                    s.full = false
+                    save("AllowFullAccess", "no")
+                    return .Restart
+                }
+                if !s.busy { panel.request_full(mut s); window.redraw() }
+            }
+            let done = try { worker.try_wait()?.is_some() } catch { _ => true }
+            if done { return .Cancel }
             if s.checking {
                 let ready = try { probe.try_wait()?.is_some() } catch { _ => true }
                 if ready {
@@ -139,7 +146,7 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
                     s.check_failed = true
                     panel.details(mut s, report)
                     s.checking = false
-                    if tray is .Some(item) { panel_updates(item, s) }
+                    panel_updates(item, s)
                     window.redraw()
                 }
             }
@@ -149,14 +156,17 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
             match event {
                 .None => ()
                 .Cancel => return .Cancel
-                .Connect => if !s.busy { return .Connect }
-                .Browse => choose_folder(mut s)
+                .Connect => ()
+                .Browse => ()
+                .Disconnect => return .Disconnect
+                .OpenPrivacy => open_privacy()
                 .Language => {
                     save("ClientLanguage", s.lang)
-                    if tray is .Some(item) { translate(item, s.lang); panel_updates(item, s) }
+                    translate(item, s.lang)
+                    panel_updates(item, s)
                 }
                 .Full => {
-                    if !s.full && (s.busy || !authorize(app, target, s.lang)) { continue }
+                    if !s.full && s.busy { continue }
                     s.full = !s.full
                     save("AllowFullAccess", if s.full { "yes" } else { "no" })
                     return .Restart
@@ -166,10 +176,16 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
                     s.login = Cocoa.login_status(service) == 1
                 }
                 .Codex => {
-                    if s.busy || !codex_update(app, exe, s.lang) { continue }
-                    read_versions(exe, mut s)
-                    if !s.pairing { return .Restart }
-                    break
+                    if s.busy { continue }
+                    let label = tr(s.lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…")
+                    let result = panel_task(mut window, mut s, exe, "install-codex", label, "")
+                    if result == 130 { return .Cancel }
+                    if result != 0 {
+                        s.install_error = result
+                        window.redraw()
+                        continue
+                    }
+                    return .Restart
                 }
                 .Update => {
                     if !s.busy && s.available && update_app(app, exe, resources, s.lang, false) { return .Quit }
@@ -177,19 +193,5 @@ fn editor(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State,
                 .Refresh => break
             }
         }
-    }
-}
-
-/// No connection worker is running during setup. The update monitor is
-/// retained but is never polled as a connection when there is no status item.
-fn setup(app: Obj, exe: str, resources: str, target: Obj, mut s: panel.State, mut watch: std.sys.IoChild) -> Outcome
-    needs { Cocoa, std.sys.Process, std.sys.Env, std.os.Libc, ui.WindowHost } {
-    s.pairing = true
-    s.full = false
-    save("AllowFullAccess", "no")
-    loop {
-        let result = editor(app, exe, resources, target, mut s, mut watch, .None)
-        if result != .Connect { return result }
-        if pair(app, exe, target, mut s) { return .Connect }
     }
 }
