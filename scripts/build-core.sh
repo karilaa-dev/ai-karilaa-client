@@ -14,6 +14,7 @@ vendor=("$root"/node_modules/@openai/codex-"$arch"/vendor/*)
 [[ -x "${vendor[0]}/bin/codex" && ${#vendor[@]} == 1 ]] || {
   echo 'Run bun install --frozen-lockfile in the project root first.' >&2; exit 1
 }
+blood pkg fetch
 blood load .
 blood test
 blood build --release -o "$out/ka-client"

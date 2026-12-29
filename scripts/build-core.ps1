@@ -7,6 +7,8 @@ New-Item -ItemType Directory -Force $Destination | Out-Null
 $out = (Resolve-Path $Destination).Path
 Push-Location $root
 try {
+    blood pkg fetch
+    if ($LASTEXITCODE) { throw "Blood package fetch failed" }
     blood load .
     if ($LASTEXITCODE) { throw "Blood dependency loading failed" }
     blood test
