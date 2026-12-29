@@ -91,6 +91,13 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         let updating = progress_panel("Updating…", .None, "en")
         defer dismiss_progress(updating)
         if updating.cancel.is_some() { return 1 }
+        let detail = install_detail(updating)
+        let install = panel.State { lang: "uk", install_seconds: 64 }
+        panel.parse_install(mut install, "S3")
+        panel.parse_install(mut install, "V0.180.0")
+        show_install(updating, detail, install)
+        if !string(Cocoa.text(updating.text)).contains("Завантаження пакета Codex") ||
+            string(Cocoa.text(detail)) != "OpenAI Codex CLI 0.180.0 · 1:04" { return 1 }
         let alert = Cocoa.new_obj(Cocoa.alerts())
         defer Cocoa.release(alert)
         let _ = Cocoa.button(alert, ns("Cancel"))
@@ -215,9 +222,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                     break
                 }
                 if task == 45 {
-                    if !progress(app, exe, "install-codex", tr(lang, "Updating Codex…", "Обновление Codex…", "Оновлення Codex…")) {
-                        notify(tr(lang, "Codex update failed.", "Не удалось обновить Codex.", "Не вдалося оновити Codex."))
-                    }
+                    let _ = install_codex(app, exe, lang)
                     break
                 }
                 return 0

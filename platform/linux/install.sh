@@ -102,19 +102,8 @@ install -m 600 "$package/"{VERSION,"$unit"} "$stage/new/"
 if ! "$stage/new/core/ka-client" check 2>/dev/null; then
   # A website client upgrade cannot implicitly authorize installing Codex.
   if [[ $automated == yes ]]; then exit 1; fi
-  say 'A working Codex CLI with exec-server is required. Install or update it using the official OpenAI script?' \
-    'Нужен Codex CLI с поддержкой exec-server. Установить или обновить его официальным скриптом OpenAI?' \
-    'Потрібен Codex CLI з підтримкою exec-server. Установити або оновити його офіційним скриптом OpenAI?'
-  printf '\nhttps://chatgpt.com/codex/install.sh\n'
-  read -r -p ' [y/N] ' allow
-  accepted "$allow" || exit 1
-  # Download completely before executing. Never let the installer consume pairing input.
-  curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 \
-    --output "$stage/install-codex.sh" https://chatgpt.com/codex/install.sh
-  sh "$stage/install-codex.sh" </dev/null
+  AI_KARILAA_LANGUAGE=$language "$stage/new/ai-karilaa" setup-codex
   export PATH="$HOME/.local/bin:$PATH"
-  "$stage/new/core/ka-client" check ||
-    fail 'Codex check failed after installation.' 'Проверка Codex после установки не удалась.' 'Перевірка Codex після встановлення не вдалася.'
 fi
 
 if [[ $update == no ]]; then

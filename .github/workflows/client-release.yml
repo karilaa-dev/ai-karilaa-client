@@ -180,13 +180,11 @@ jobs:
           [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
           [[ -z $(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[] | .ref') ]]
           cat > notes.md <<'NOTES'
-          **Windows setup.** The installer opens AI KaRiLaA automatically. Check PowerShell, install or update the official OpenAI Codex CLI in the app, then choose **Continue** to connect. You can retry a failed check without leaving setup.
+          **Windows setup** now recognizes Codex when PowerShell fails to create the command link after installation. If setup stopped with error 47, reopen AI KaRiLaA or choose **Check again**. The app checks the installed version and execution support before continuing.
 
-          **Linux access.** Auto applies the Codex sandbox to file metadata as well as commands. The Linux Full access warning keeps explicit confirmation and removes the countdown. The website change requires the updated server. The Windows and Mac delay is unchanged.
+          **Codex installation and updates** show the current step and version as soon as it is available. Failed installs include troubleshooting advice. On Windows, use **Copy details** to share the error without sending private file paths or raw logs.
 
-          **New colors.** Desktop setup and Settings now use the website’s light and dark colors.
-
-          **Mac users on v0.0.6 or earlier need one manual install.** Quit AI KaRiLaA, open the disk image and replace AI KaRiLaA in Applications. Reopen the app to keep using your pairing and settings. On v0.0.7, choose **Check for Updates…** from the menu bar.
+          **Mac users on v0.0.6 or earlier need one manual install.** Quit AI KaRiLaA, open the disk image and replace AI KaRiLaA in Applications. Reopen the app to keep using your pairing and settings. On v0.0.7 or later, choose **Check for Updates…** from the menu bar.
 
           **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
 

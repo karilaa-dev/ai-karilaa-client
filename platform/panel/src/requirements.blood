@@ -29,12 +29,54 @@ pub fn install_message(lang: str, code: u8) -> str {
         46 => tr(lang, "Couldn’t download the OpenAI installer. Check your connection and try again.",
             "Не удалось загрузить установщик OpenAI. Проверьте подключение и повторите попытку.",
             "Не вдалося завантажити інсталятор OpenAI. Перевірте з’єднання й повторіть спробу."),
-        47 => tr(lang, "The OpenAI installer failed. Check internet access and write permissions in your Windows profile.",
-            "Установка Codex не удалась. Проверьте доступ к интернету и права на запись в профиле Windows.",
-            "Не вдалося встановити Codex. Перевірте доступ до інтернету й права на запис у профілі Windows."),
-        48 => tr(lang, "Couldn’t save the Codex location. Check write permissions in your Windows profile.",
-            "Не удалось сохранить путь к Codex. Проверьте права на запись в профиле Windows.",
-            "Не вдалося зберегти шлях до Codex. Перевірте права на запис у профілі Windows."),
+        47 => tr(lang, "The OpenAI installer stopped. Try again. If it keeps failing, share the error details with support.",
+            "Установщик OpenAI остановился. Повторите попытку. Если ошибка повторится, передайте её данные в поддержку.",
+            "Інсталятор OpenAI зупинився. Спробуйте ще раз. Якщо помилка повториться, надішліть її дані в підтримку."),
+        48 => tr(lang, "Couldn’t save the Codex location. Check write permissions in your user profile.",
+            "Не удалось сохранить путь к Codex. Проверьте права на запись в профиле пользователя.",
+            "Не вдалося зберегти шлях до Codex. Перевірте права на запис у профілі користувача."),
+        61 => tr(lang, "The download server didn’t respond as expected. Check your connection and proxy settings.",
+            "Ошибка при обращении к серверу загрузки. Проверьте подключение и настройки прокси.",
+            "Помилка під час звернення до сервера завантажень. Перевірте з’єднання та налаштування проксі."),
+        62 => tr(lang, "Couldn’t establish a secure connection. Check your clock and trusted certificates.",
+            "Не удалось установить защищённое соединение. Проверьте время на компьютере и доверенные сертификаты.",
+            "Не вдалося встановити захищене з’єднання. Перевірте час на комп’ютері та довірені сертифікати."),
+        63 => tr(lang, "Access denied. Check that your account can write to the installation folder.",
+            "Доступ запрещён. Проверьте, есть ли у вас права на запись в папку установки.",
+            "Доступ заборонено. Перевірте, чи маєте ви право записувати файли в папку встановлення."),
+        64 => tr(lang, "A file is in use. Close other Codex sessions and try again.",
+            "Файл занят. Закройте другие сеансы Codex и повторите попытку.",
+            "Файл зайнятий. Закрийте інші сеанси Codex і спробуйте ще раз."),
+        65 => tr(lang, "Not enough disk space. Free up space and try again.",
+            "На диске мало места. Освободите место и повторите попытку.",
+            "На диску мало місця. Звільніть місце й спробуйте ще раз."),
+        66 => tr(lang, "Couldn’t unpack Codex. Check that tar is available and retry the download.",
+            "Не удалось распаковать Codex. Проверьте доступность tar и повторите загрузку.",
+            "Не вдалося розпакувати Codex. Перевірте доступність tar і повторіть завантаження."),
+        67 => tr(lang, "The checksum didn’t match. Download the package again before installing.",
+            "Контрольная сумма не совпала. Загрузите пакет заново перед установкой.",
+            "Контрольна сума не збігається. Завантажте пакет знову перед встановленням."),
+        68 => tr(lang, "An existing installation conflicts with this one. Update Codex using its original installer.",
+            "Обнаружен конфликт с установленной копией Codex. Обновите её с помощью исходного установщика.",
+            "Виявлено конфлікт із наявною копією Codex. Оновіть її за допомогою початкового інсталятора."),
+        69 => tr(lang, "System policy blocked the installer. Ask your administrator to allow it.",
+            "Установщик заблокирован политикой системы. Попросите администратора разрешить его запуск.",
+            "Інсталятор заблоковано політикою системи. Попросіть адміністратора дозволити запуск."),
+        70 => tr(lang, "The installer timed out. Check your connection and try again.",
+            "Время ожидания истекло. Проверьте подключение и повторите попытку.",
+            "Час очікування минув. Перевірте з’єднання та спробуйте ще раз."),
+        71 => tr(lang, "No compatible Codex package is available for this system. Check the OS and processor requirements.",
+            "Для этой системы нет подходящего пакета Codex. Проверьте требования к ОС и процессору.",
+            "Для цієї системи немає сумісного пакета Codex. Перевірте вимоги до ОС і процесора."),
+        72 => tr(lang, "Couldn’t verify the installed Codex CLI. Check that codex --version runs successfully.",
+            "Не удалось проверить установленный Codex CLI. Убедитесь, что команда codex --version работает.",
+            "Не вдалося перевірити встановлений Codex CLI. Переконайтеся, що команда codex --version працює."),
+        73 => tr(lang, "Couldn’t start the installer. Check that your account can run it.",
+            "Не удалось запустить установщик. Проверьте, есть ли у вас права на запуск.",
+            "Не вдалося запустити інсталятор. Перевірте, чи маєте ви право на запуск."),
+        74 => tr(lang, "A tool required by the installer is missing. Check your system tools and PATH.",
+            "Не найдена нужная установщику утилита. Проверьте системные утилиты и переменную PATH.",
+            "Не знайдено потрібну інсталятору утиліту. Перевірте системні утиліти та змінну PATH."),
         _ => tr(lang, "Couldn’t start setup. Check your installation and try again.",
             "Не удалось запустить настройку. Проверьте установку и повторите попытку.",
             "Не вдалося почати налаштування. Перевірте встановлення й повторіть спробу."),
@@ -65,15 +107,16 @@ fn prerequisites(s: State, mut v: ui.View<Msg>) {
     let p = palette(s)
     let ready = s.prerequisite == .Ready
     let running = !s.progress.is_empty() || s.prerequisite == .Checking
+    let installing = s.install_stage != 0 && !s.progress.is_empty()
     let shell_ok = s.prerequisite != .Checking && s.install_error != 44
     let note = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
-    let message = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM),
-        color: .Some(if s.install_error != 0 { p.danger } else { p.ink }) })
     let card = settings_card(s, mut v)
     heading(s, mut v, tr(lang, "Set up AI KaRiLaA", "Настройка AI KaRiLaA", "Налаштування AI KaRiLaA"))
-    v.text_box("intro", tr(lang, "AI KaRiLaA uses two tools to run commands on this PC.",
-        "Для выполнения команд на этом ПК нужны две программы.",
-        "Для виконання команд на цьому ПК потрібні дві програми."), .Fill, .Hug, note)
+    if !installing && s.install_error == 0 {
+        v.text_box("intro", tr(lang, "AI KaRiLaA uses two tools to run commands on this PC.",
+            "Для выполнения команд на этом ПК нужны две программы.",
+            "Для виконання команд на цьому ПК потрібні дві програми."), .Fill, .Hug, note)
+    }
     v.col("requirements", ui.Box { style: card }) { mut v =>
         required_app(s, mut v, "Windows PowerShell", tr(lang, "Runs Windows commands.", "Выполняет команды Windows.", "Виконує команди Windows."), shell_ok, s.prerequisite == .Checking)
         line(s, mut v, "divider")
@@ -82,12 +125,12 @@ fn prerequisites(s: State, mut v: ui.View<Msg>) {
             "У режимі «Авто» обмежує зміни папкою проєкту.") } else { s.codex_version.clone() }
         required_app(s, mut v, "OpenAI Codex CLI", detail, ready, running)
     }
-    if running {
+    if installing || s.install_error != 0 {
+        install_status(s, mut v)
+    } else if running {
+        let message = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.ink) })
         v.text_box("progress", s.progress, .Fill, .Hug, message)
-    } else if s.install_error != 0 {
-        v.text_box("reason", install_message(lang, s.install_error), .Fill, .Hug, message)
-    }
-    if s.prerequisite == .Codex && !running {
+    } else if s.prerequisite == .Codex {
         v.text_box("permission", tr(lang, "The official OpenAI installer will install Codex for your Windows account and update PATH. No OpenAI sign-in is needed.",
             "Установщик OpenAI установит Codex для вашей учётной записи Windows и обновит PATH. Вход в OpenAI не нужен.",
             "Інсталятор OpenAI встановить Codex для вашого облікового запису Windows і оновить PATH. Вхід в OpenAI не потрібен."), .Fill, .Hug, note)

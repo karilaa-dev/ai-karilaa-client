@@ -110,7 +110,7 @@ fn close_panel(mut d: Desktop) needs { ui.WindowHost, std.sys.Process } {
     d.model.wizard = false
     d.model.resume = false
     d.model.prerequisite = .Off
-    d.model.install_error = 0
+    panel.reset_install(mut d.model)
 }
 
 fn open_panel(mut d: Desktop, pairing: bool) -> bool needs { Win, ui.WindowHost, std.sys.Process, std.sys.Env } {
@@ -164,19 +164,36 @@ enum Result { Exit(u8), Cancel }
 fn dialog_task(mut d: Desktop, cmd: std.sys.Command, input: str, browser: bool, label: str) -> Result
     needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let options = std.sys.SpawnOptions.piped()
-    options.stdout = .Null
+    let installing = cmd.args.len() == 1 && cmd.args[0] == "install-codex"
+    let run = cmd.clone()
+    if installing {
+        panel.reset_install(mut d.model)
+        d.model.install_stage = 1
+        run.args.push("--progress")
+    } else { options.stdout = .Null }
     options.stderr = .Null
     options.detached = browser
-    let child = try { std.sys.spawn_io(cmd, options)? } catch { _ => return .Exit(1) }
+    let child = try { std.sys.spawn_io(run, options)? } catch { _ => return .Exit(if installing { 73 } else { 1 }) }
     if !input.is_empty() {
         try { child.write_all(input)? } catch { _ => { child.abort(); return .Exit(1) } }
     }
     child.close_stdin()
+    let timer = std.time.Timer.start()
+    let pending = ""
     d.model.progress = label.clone()
     redraw(mut d)
     defer { d.model.progress = ""; redraw(mut d) }
     loop {
         let status = try { child.try_wait()? } catch { _ => { child.abort(); return .Exit(1) } }
+        if installing {
+            let stage = d.model.install_stage
+            let elapsed = timer.elapsed_ms() / 1000
+            panel.read_install(mut d.model, mut child, mut pending)
+            if stage != d.model.install_stage || elapsed != d.model.install_seconds {
+                d.model.install_seconds = elapsed
+                redraw(mut d)
+            }
+        }
         if status is .Some(exit) {
             child.abort()
             return .Exit(match exit { .Code { code } => code, _ => 1 })

@@ -50,12 +50,24 @@ case $1 in
   setup-defaults) [[ -e "$HOME/saved-settings" ]] || exit 42; cat "$HOME/saved-settings"; exit 0 ;;
   status) [[ ! -e "$HOME/status-failure" ]] || exit 1; [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" ]] || exit 42; exit 0 ;;
   codex-version) echo '0.180.0'; exit 0 ;;
-  install-codex) echo updated >> "$HOME/codex-updates"; exit 0 ;;
+  install-codex)
+    [[ $# == 2 && $2 == --progress ]]
+    if IFS= read -r _; then exit 77; fi
+    echo updated >> "$HOME/codex-updates"
+    printf 'S1\nV0.180.0 private-path\nX2-private-path\nH404-private-path\nprivate-path\nX999\nH999\n'
+    echo private-path >&2
+    if [[ -e "$HOME/codex-failure" ]]; then
+      printf 'H403\nX22\n'
+      exit "$(<"$HOME/codex-failure")"
+    fi
+    printf 'S2\nV0.180.0\nS3\nS4\nS5\nS6\n'
+    touch "$HOME/installed-codex"
+    exit 0 ;;
 esac
 if [[ $1 == check ]]; then
   echo check >> "$HOME/checks"
   if [[ -e "$HOME/need-codex" ]]; then
-    [[ -e "$HOME/installed-codex" && $PATH == "$HOME/.local/bin:"* && ! -e "$HOME/broken-codex" ]]
+    [[ -e "$HOME/installed-codex" && $PATH == "$HOME/.local/bin:"* && ! -e "$HOME/broken-codex" ]] || exit 43
   fi
   exit 0
 fi
@@ -90,9 +102,6 @@ done
 echo "$1" >> "$HOME/downloads"
 releases=https://github.com/karilaa-dev/ai-karilaa-client/releases
 case "$1" in
-  https://chatgpt.com/codex/install.sh)
-    echo 'touch "$HOME/installed-codex"' > "$out"
-    if [[ -e "$HOME/partial-codex" ]]; then exit 18; fi ;;
   "$releases/latest") printf '%s' "$releases/tag/v$LATEST" ;;
   "$releases/download/v$LATEST/"*) cp "$HOME/assets/${1##*/}" "$out" ;;
   *) exit 1 ;;
@@ -114,21 +123,35 @@ if install_test wrong-code y 2>/dev/null; then echo 'Installed with invalid code
 # The official standalone installer can run only after a failed check and consent.
 touch "$HOME/need-codex"
 if printf 'n\n' | "$package/install.sh" > /dev/null; then exit 1; fi
-[[ ! -e "$HOME/downloads" ]]
-touch "$HOME/partial-codex"
-if printf 'yes\n' | "$package/install.sh" > /dev/null; then exit 1; fi
-[[ ! -e "$HOME/installed-codex" ]]
-rm "$HOME/partial-codex"
+[[ ! -e "$HOME/downloads" && ! -e "$HOME/codex-updates" ]]
+echo 46 > "$HOME/codex-failure"
+status=0
+printf 'yes\n' | "$package/install.sh" > "$HOME/install-log" 2>&1 || status=$?
+[[ $status == 46 && ! -e "$HOME/installed-codex" ]]
+grep -Eq '^\[1/6 · [0-9]+:[0-9]{2}\] Downloading the OpenAI installer$' "$HOME/install-log"
+grep -Fxq 'HTTP 403' "$HOME/install-log"
+grep -Fxq 'Installer exit code 22' "$HOME/install-log"
+grep -Fq 'Codex error 46' "$HOME/install-log"
+if grep -Eq 'private-path|999' "$HOME/install-log"; then exit 1; fi
+rm "$HOME/codex-failure"
 touch "$HOME/broken-codex"
-if printf 'yes\n' | "$package/install.sh" > /dev/null 2>&1; then exit 1; fi
-[[ -e "$HOME/installed-codex" && ! -e "$HOME/pairings" ]]
+status=0
+printf 'yes\n' | "$package/install.sh" > "$HOME/install-log" 2>&1 || status=$?
+[[ $status == 43 && -e "$HOME/installed-codex" && ! -e "$HOME/pairings" ]]
+grep -Fq 'Codex error 43' "$HOME/install-log"
 rm "$HOME/broken-codex" "$HOME/installed-codex"
 : > "$HOME/checks"
 printf 'yes\n\n\n\ny\n' | "$package/install.sh" > "$HOME/install-log"
+grep -Fq 'Downloading the Codex package' "$HOME/install-log"
+grep -Fq 'Checking that Codex runs' "$HOME/install-log"
+grep -Fq 'Saving the Codex location' "$HOME/install-log"
+grep -Fxq 'Codex 0.180.0' "$HOME/install-log"
+grep -Fxq 'Codex 0.180.0 · Ready' "$HOME/install-log"
+if grep -Fq private-path "$HOME/install-log"; then exit 1; fi
 grep -Fq 'Press Enter to connect in your browser' "$HOME/install-log"
 [[ $(<"$HOME/attempts") == $'manual\nbrowser' ]]
 [[ $(wc -l < "$HOME/checks") == 2 && -e "$HOME/installed-codex" ]]
-rm "$HOME/need-codex"
+rm "$HOME/need-codex" "$HOME/codex-updates"
 service="$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service"
 cmp "$package/ai-karilaa.service" "$service"
 [[ -x "$HOME/.local/lib/ai-karilaa/core/ka-client" ]]
@@ -150,7 +173,15 @@ if ai-karilaa apply-update access >/dev/null 2>&1; then exit 1; fi
 if ai-karilaa apply-update codex https://invalid.example >/dev/null 2>&1; then exit 1; fi
 printf 'n\n' | ai-karilaa codex update >/dev/null
 [[ ! -f "$HOME/codex-updates" ]]
-printf 'y\n' | ai-karilaa codex update >/dev/null
+echo 65 > "$HOME/codex-failure"
+status=0
+printf 'так\n' | AI_KARILAA_LANGUAGE=uk ai-karilaa codex update > "$HOME/install-log" 2>&1 || status=$?
+[[ $status == 65 && ! -f "$HOME/restarted" ]]
+grep -Fq 'Помилка Codex 65. Звільніть місце на диску' "$HOME/install-log"
+rm "$HOME/codex-failure" "$HOME/codex-updates"
+printf 'да\n' | AI_KARILAA_LANGUAGE=ru ai-karilaa codex update > "$HOME/install-log" 2>&1
+grep -Fq 'Установка Codex CLI' "$HOME/install-log"
+if grep -Fq private-path "$HOME/install-log"; then exit 1; fi
 [[ -f "$HOME/restarted" ]]
 ai-karilaa apply-update codex </dev/null >/dev/null
 [[ $(wc -l < "$HOME/codex-updates") == 2 ]]
@@ -292,7 +323,16 @@ if command -v script >/dev/null; then
   make_release 0.3.0 aarch64
   export BOOTSTRAP="$root/install.sh" ARCH=arm64
   touch "$HOME/deny-elevation"
-  printf 'en\n\n\nK2.test.code\ny\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > /dev/null
+  touch "$HOME/need-codex"
+  rm "$HOME/installed-codex"
+  echo 67 > "$HOME/codex-failure"
+  status=0
+  printf 'en\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > "$HOME/install-log" || status=$?
+  [[ $status == 67 && ! -e "$target/core" ]]
+  grep -Fq 'Checksum mismatch' "$HOME/install-log"
+  rm "$HOME/codex-failure"
+  printf 'en\ny\n\n\nK2.test.code\ny\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > "$HOME/install-log"
+  grep -Fq 'Checking that Codex runs' "$HOME/install-log"
   [[ -x $updater && -f "$HOME/running" && $(<"$target/VERSION") == 0.3.0 ]]
   [[ -x "$cli" && ! -e "$testdir/shared/ai-karilaa" && -f "$HOME/elevation" ]]
   rm "$HOME/deny-elevation" "$cli"

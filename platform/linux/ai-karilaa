@@ -147,21 +147,87 @@ toggle_access() {
   systemctl --user restart ai-karilaa.service
 }
 
+# Only render the worker's bounded status events. Never echo arbitrary installer
+# output, environment variables, paths or URLs from the subprocess.
+codex_progress() {
+  local event start=$SECONDS elapsed
+  while IFS= read -r event; do
+    if [[ $event == S[1-6] ]]; then
+      elapsed=$((SECONDS - start))
+      printf '[%s/6 · %d:%02d] ' "${event:1}" "$((elapsed / 60))" "$((elapsed % 60))"
+    fi
+    case "$event" in
+      S1) say 'Downloading the OpenAI installer' 'Загрузка установщика OpenAI' 'Завантаження інсталятора OpenAI' ;;
+      S2) say 'Finding the latest Codex release' 'Поиск последней версии Codex' 'Пошук останньої версії Codex' ;;
+      S3) say 'Downloading the Codex package' 'Загрузка пакета Codex' 'Завантаження пакета Codex' ;;
+      S4) say 'Installing Codex CLI' 'Установка Codex CLI' 'Встановлення Codex CLI' ;;
+      S5) say 'Checking that Codex runs' 'Проверка запуска Codex' 'Перевірка запуску Codex' ;;
+      S6) say 'Saving the Codex location' 'Сохранение пути к Codex' 'Збереження шляху до Codex' ;;
+      V*) [[ $event =~ ^V[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || continue
+          printf 'Codex %s' "${event:1}" ;;
+      H[1-5][0-9][0-9]) printf 'HTTP %s\n' "${event:1}" >&2; continue ;;
+      X*) [[ $event =~ ^X[1-9][0-9]{0,2}$ && ${event:1} -le 255 ]] || continue
+          printf '%s %s\n' "$(say 'Installer exit code' 'Код выхода установщика' 'Код виходу інсталятора')" "${event:1}" >&2
+          continue ;;
+      *) continue ;;
+    esac
+    printf '\n'
+  done
+}
+
+codex_failure() {
+  printf '%s %s. ' "$(say 'Codex error' 'Ошибка Codex' 'Помилка Codex')" "$1"
+  case "$1" in
+    43|72) say 'Codex failed verification. Retry installation.' 'Проверка Codex не удалась. Повторите установку.' 'Перевірка Codex не вдалася. Повторіть установлення.' ;;
+    45) say 'Update your custom Codex or unset AI_KARILAA_CODEX.' 'Обновите Codex или удалите переменную AI_KARILAA_CODEX.' 'Оновіть Codex або вилучіть змінну AI_KARILAA_CODEX.' ;;
+    46|61) say 'Download failed. Check your connection.' 'Ошибка загрузки. Проверьте подключение.' 'Помилка завантаження. Перевірте з’єднання.' ;;
+    48) say 'Cannot save the Codex location. Check write permissions.' 'Не удалось сохранить путь к Codex. Проверьте права на запись.' 'Не вдалося зберегти шлях до Codex. Перевірте права на запис.' ;;
+    62) say 'TLS verification failed. Check your clock and certificates.' 'Ошибка TLS. Проверьте время и сертификаты.' 'Помилка TLS. Перевірте час і сертифікати.' ;;
+    63) say 'Check write permissions in your home folder.' 'Проверьте права на запись в домашнем каталоге.' 'Перевірте права на запис у домашній теці.' ;;
+    64) say 'Close Codex and retry.' 'Закройте Codex и повторите попытку.' 'Закрийте Codex і повторіть спробу.' ;;
+    65) say 'Free up disk space and try again.' 'Освободите место на диске и повторите попытку.' 'Звільніть місце на диску й повторіть спробу.' ;;
+    66) say 'Could not extract the Codex archive.' 'Не удалось распаковать архив Codex.' 'Не вдалося розпакувати архів Codex.' ;;
+    67) say 'Checksum mismatch. Retry the download.' 'Контрольная сумма не совпадает. Повторите загрузку.' 'Контрольна сума не збігається. Повторіть завантаження.' ;;
+    68) say 'Check the existing Codex installation for conflicts.' 'Проверьте конфликт с установленной версией Codex.' 'Перевірте конфлікт з установленою версією Codex.' ;;
+    69) say 'A security policy blocked installation.' 'Установку заблокировала политика безопасности.' 'Політика безпеки заблокувала встановлення.' ;;
+    70) say 'Installation timed out. Check your connection and retry.' 'Время установки истекло. Проверьте подключение и повторите попытку.' 'Час установлення минув. Перевірте з’єднання й повторіть спробу.' ;;
+    71) say 'Unsupported platform.' 'Платформа не поддерживается.' 'Платформа не підтримується.' ;;
+    73) say 'Could not start the installer.' 'Не удалось запустить установщик.' 'Не вдалося запустити інсталятор.' ;;
+    74) say 'A required tool is missing. Check PATH.' 'Не найден нужный инструмент. Проверьте PATH.' 'Потрібний інструмент не знайдено. Перевірте PATH.' ;;
+    *) say 'The OpenAI installer failed.' 'Установщик OpenAI завершился с ошибкой.' 'Інсталятор OpenAI завершився з помилкою.' ;;
+  esac
+  printf '\n'
+  exit "$1"
+}
+
 update_codex() {
-  lock_installation
-  local allow
-  if [[ $1 == local ]]; then
+  local allow version
+  # The package installer already holds the lock and will activate the service.
+  if [[ $1 != setup ]]; then lock_installation; fi
+  if [[ $1 == setup ]]; then
+    say 'Codex CLI with exec-server is required. Install or update it using OpenAI’s installer?' \
+      'Нужен Codex CLI с поддержкой exec-server. Установить или обновить его официальным скриптом OpenAI?' \
+      'Потрібен Codex CLI з підтримкою exec-server. Установити або оновити його офіційним скриптом OpenAI?'
+  elif [[ $1 == local ]]; then
     say 'Install or update Codex using OpenAI’s installer and restart the running client?' \
       'Установить или обновить Codex установщиком OpenAI и перезапустить работающий клиент?' \
       'Встановити чи оновити Codex інсталятором OpenAI й перезапустити активний клієнт?'
+  fi
+  if [[ $1 != remote ]]; then
     printf '\nhttps://chatgpt.com/codex/install.sh\n'
     read -r -p ' [y/N] ' allow
-    accepted "$allow" || return 0
+    if ! accepted "$allow"; then
+      if [[ $1 == setup ]]; then return 1; fi
+      return 0
+    fi
   fi
-  ./core/ka-client install-codex && ./core/ka-client check ||
-    fail 'Could not update Codex.' 'Не удалось обновить Codex.' 'Не вдалося оновити Codex.'
-  ./core/ka-client codex-version
-  systemctl --user try-restart "$unit"
+  # pipefail preserves the worker's exit code. Keep pairing answers off its stdin.
+  ./core/ka-client install-codex --progress </dev/null 2>/dev/null | codex_progress || codex_failure "$?" >&2
+  export PATH="$HOME/.local/bin:$PATH"
+  ./core/ka-client check 2>/dev/null || codex_failure "$?" >&2
+  version=$(./core/ka-client codex-version 2>/dev/null) || codex_failure "$?" >&2
+  printf 'Codex %s · %s\n' "$version" "$(say 'Ready' 'Готово' 'Готово')"
+  if [[ $1 != setup ]]; then systemctl --user try-restart "$unit"; fi
 }
 
 if [[ $# == 0 ]]; then set -- help; fi
@@ -177,6 +243,9 @@ if [[ $# == 1 ]]; then
       if version=$(./core/ka-client codex-version); then printf 'Codex %s\n' "$version"; else echo 'Use ai-karilaa codex update'; fi ;;
     start|stop|restart) exec systemctl --user "$1" "$unit" ;;
     register) register_command ;;
+    setup-codex)
+      [[ $PWD != "$HOME/.local/lib/ai-karilaa" ]]
+      update_codex setup ;;
     setup|pair)
       if [[ $1 == setup && $PWD != "$HOME/.local/lib/ai-karilaa" ]]; then
         pair # The installer holds the lock and will activate the staged unit.

@@ -14,6 +14,9 @@ fn codex_paths(home: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.which("codex", .BinaryOnly) is .Some(found) { paths.push(found) }
     paths.push(standalone_path())
     if windows() {
+        // PowerShell 5.1 can fail to create the second junction for PATH
+        // after OpenAI has installed and selected a complete release.
+        paths.push(package_path())
         paths.push(join(user, ".local\\bin\\codex.exe"))
         let roots: Vec<str> = []
         if std.sys.Env.var_non_empty("APPDATA") is .Some(roaming) { roots.push(join(roaming, "npm")) }
@@ -66,6 +69,13 @@ fn standalone_path() -> str needs { std.sys.Env } {
     join(std.sys.Env.var_non_empty("HOME") ?? "", ".local/bin/codex")
 }
 
+fn package_path() -> str needs { std.sys.Env } {
+    let profile = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
+    let root = std.sys.Env.var_non_empty("CODEX_HOME") ?? join(profile, ".codex")
+    if !absolute(root, true) { return "" }
+    join(root, "packages\\standalone\\current\\bin\\codex.exe")
+}
+
 fn check_shell() -> bool needs { std.sys.Env, std.sys.Process } {
     if !windows() { return true }
     try {
@@ -111,43 +121,16 @@ fn installer_env(win: bool) -> Vec<str> needs { std.sys.Env } {
     for key in ["HOME", "PATH", "LANG", "SHELL", "TMP", "TEMP", "TMPDIR", "USER", "LOGNAME",
         "SystemDrive", "SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
         "ProgramFiles", "ProgramData", "PUBLIC", "USERNAME", "HOMEDRIVE", "HOMEPATH", "WINDIR", "CODEX_HOME",
-        "PSModulePath", "PROCESSOR_ARCHITECTURE", "ProgramFiles(x86)", "ProgramW6432"] {
-        if std.sys.Env.var_non_empty(key) is .Some(v) { env.push("$key=$v") }
+        "PROCESSOR_ARCHITECTURE", "ProgramFiles(x86)", "ProgramW6432"] {
+        // Prefer the system tar.exe over unrelated utilities on the user's PATH.
+        if win && key == "PATH" {
+            let root = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
+            let system = "$root\\System32"
+            let path = std.sys.Env.var_non_empty("PATH") ?? system.clone()
+            env.push(if path == system { "PATH=$system" } else { "PATH=$system;$path" })
+        } else if std.sys.Env.var_non_empty(key) is .Some(v) { env.push("$key=$v") }
     }
     env
-}
-
-// Use the official installer in the user's session. Return only status
-// codes to the setup UI, never raw installer output or private paths.
-fn install_codex(home: str) -> u8 needs { std.sys.Process, std.sys.Env } {
-    if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return 45 }
-    if !check_shell() { return 44 }
-    try {
-        let cmd = std.sys.command(if windows() { powershell() } else { "/bin/sh" })
-        if windows() {
-            let dollar = "$"
-            cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                "try { ${dollar}installer = Invoke-RestMethod -UseBasicParsing -ErrorAction Stop -TimeoutSec 30 -Uri https://chatgpt.com/codex/install.ps1 } catch { exit 46 }; Invoke-Expression -ErrorAction Stop -Command ${dollar}installer"]
-        } else {
-            let fetch = std.sys.command("/usr/bin/curl")
-            fetch.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-                "--max-time", "30", "https://chatgpt.com/codex/install.sh"]
-            let script = try { std.sys.Process.run(fetch)?.stdout } catch { _ => return 46 }
-            if !script.starts_with("#!") { return 46 }
-            cmd.args = ["-c", script]
-        }
-        cmd.env = .Some(installer_env(windows()))
-        cmd.cwd = home.clone()
-        cmd.timeout_ns = 600000000000
-        let status = std.sys.Process.run_status(cmd)?.status
-        let code = match status { .Code { code } => code, _ => 47 }
-        if code == 46 && windows() { return 46 }
-        if code != 0 { return 47 }
-        // PATH changes do not reach the running tray. Verify the official
-        // executable directly before main remembers its absolute path.
-        if !compatible(home, standalone_path()) { return 43 }
-        0
-    } catch { _ => 47 }
 }
 
 test "Windows setup supplies installer prerequisites and drops installer overrides" {

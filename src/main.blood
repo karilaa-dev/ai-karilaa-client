@@ -109,11 +109,10 @@ pub fn main() -> u8 {
             if check_shell() { return 0 }
             return 1
         }
-        if args.len() == 1 && args[0] == "install-codex" {
-            let status = install_codex(home)
-            if status != 0 { return status }
-            if !save_private(home, "codex.path", standalone_path()) { return 48 }
-            return 0
+        if !args.is_empty() && args[0] == "install-codex" {
+            let progress = args.len() == 2 && args[1] == "--progress"
+            if args.len() != 1 && !progress { return 1 }
+            return install_codex(home, progress)
         }
         if args.len() == 1 && args[0] == "codex-version" {
             let version = codex_version(home)

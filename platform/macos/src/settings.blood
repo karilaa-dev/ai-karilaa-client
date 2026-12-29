@@ -55,10 +55,7 @@ fn codex_update(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Pr
     let _ = Cocoa.button(alert, ns(tr(lang, "Continue", "Продолжить", "Продовжити")))
     let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
     if Cocoa.modal(alert) != 1000 { return false }
-    if progress(app, exe, "install-codex", tr(lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…"))
-        && invoke(exe, "check") { return true }
-    notify(setup_error(lang, 43))
-    false
+    install_codex(app, exe, lang)
 }
 
 @derive(Copy)

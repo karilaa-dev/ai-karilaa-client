@@ -18,6 +18,7 @@ enum Msg {
     Website(str)
     Folder(str)
     Paste
+    CopyDetails
     Manual
     Browse
     Connect
@@ -38,6 +39,11 @@ pub enum Prerequisite { Off, Checking, Blocked, Codex, Ready }
 pub struct State {
     pub prerequisite: Prerequisite = .Off
     pub install_error: u8 = 0
+    pub install_stage: u8 = 0
+    pub install_version: str = ""
+    pub install_exit: u8 = 0
+    pub install_http: u32 = 0
+    pub install_seconds: u64 = 0
     pub wizard: bool = false
     pub resume: bool = false
     pub lang: str = "en"
@@ -64,6 +70,8 @@ pub struct State {
     pub request_full: bool = false
     pub failed_paste: bool = false
     paste: bool = false
+    copy_details: bool = false
+    copy_result: Option<bool> = .None
 }
 
 fn tr(lang: str, en: str, ru: str, uk: str) -> str {
@@ -85,6 +93,11 @@ pub fn details(mut s: State, raw: str) {
     s.codex_update = fields[3] == "1"
 }
 
+fn can_install_codex(s: State) -> bool {
+    if s.prerequisite != .Off { return s.prerequisite == .Codex }
+    s.codex_update || s.codex_version.is_empty() || s.install_error != 0
+}
+
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.action != .None { return move cmds }
     if !s.progress.is_empty() && !(msg is .Cancel) { return move cmds }
@@ -96,6 +109,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             .Codex => if s.prerequisite != .Codex { return move cmds }
             .Refresh => if s.prerequisite == .Checking { return move cmds }
             .Cancel => ()
+            .CopyDetails => ()
             .Language(_) => ()
             _ => return move cmds
         }
@@ -115,6 +129,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Folder(folder) => s.folder = move folder
         .Paste => s.paste = s.manual
+        .CopyDetails => s.copy_details = s.install_error != 0
         .Manual => {
             s.manual = !s.manual
             s.code = ""
@@ -127,9 +142,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Login => s.action = .Login
         .Cancel => s.action = .Cancel
         .Browse => s.action = .Browse
-        .Refresh => if !s.checking { s.action = .Refresh }
+        .Refresh => if !s.checking { s.copy_result = .None; s.action = .Refresh }
         .Connect => if !s.busy && (!s.manual || !s.code.is_empty()) { s.action = .Connect }
-        .Codex => if !s.busy && (s.prerequisite == .Codex || s.codex_update || s.codex_version.is_empty()) { s.action = .Codex }
+        .Codex => if !s.busy && can_install_codex(s) {
+            s.copy_result = .None
+            s.action = .Codex
+        }
         .Update => if !s.busy && s.available { s.action = .Update }
     }
     move cmds

@@ -70,7 +70,7 @@ public static class SetupWindow {
     }
 }
 '@
-function Wait-SetupTitle([Diagnostics.Process]$Process, [string]$Title, [int]$Seconds = 45) {
+function Wait-SetupTitle([Diagnostics.Process]$Process, [string]$Title, [int]$Seconds = 45, [string]$Leaving) {
     $start = [DateTime]::UtcNow
     $deadline = $start.AddSeconds($Seconds)
     $installing = $false
@@ -79,6 +79,13 @@ function Wait-SetupTitle([Diagnostics.Process]$Process, [string]$Title, [int]$Se
         if ($Process.HasExited) { throw "Client exited with $($Process.ExitCode) before opening '$Title'." }
         $current = $Process.MainWindowTitle
         if ($current -eq $Title) { return }
+        # PostMessage is asynchronous. Ignore the old failure only until
+        # the UI first leaves it, so a failed retry still fails immediately.
+        if ($Leaving -and $current -eq $Leaving -and [DateTime]::UtcNow -lt $start.AddSeconds(15)) {
+            Start-Sleep -Milliseconds 100
+            continue
+        }
+        $Leaving = ''
         if ($current -like 'Check setup · AI KaRiLaA*') { throw "Prerequisite check failed ($current)." }
         if ($current -eq 'Installing Codex · AI KaRiLaA') { $installing = $true }
         if ($current -eq 'Install Codex · AI KaRiLaA' -and ($installing -or [DateTime]::UtcNow -gt $start.AddSeconds(15))) {
@@ -97,26 +104,62 @@ function Wait-ClientLaunch {
     if ($started.Count -ne 1) { throw 'Expected the installer to launch exactly one client.' }
     return $started[0]
 }
-function Start-FreshProcess([string]$File, [string[]]$Arguments, [hashtable]$Fresh, [switch]$Capture) {
+function Start-FreshProcess([string]$File, [string[]]$Arguments, [hashtable]$Fresh, [switch]$Capture, [switch]$CaptureErrors) {
     # Start-Process -Environment merges PATH with the machine and user PATH.
     # Use the exact minimal PATH for both the installer and subsequent checks.
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $Capture.IsPresent
+    $info.RedirectStandardError = $CaptureErrors.IsPresent
     foreach ($arg in $Arguments) { $info.ArgumentList.Add($arg) }
     foreach ($key in $Fresh.Keys) { $info.Environment[$key] = $Fresh[$key] }
     $null = $info.Environment.Remove('AI_KARILAA_CODEX')
     return [Diagnostics.Process]::Start($info)
+}
+function Test-InstallProgress([hashtable]$Fresh) {
+    # Reuse the completed standalone installation. Check only the public
+    # progress protocol and never write captured installer output to CI logs.
+    $probe = Start-FreshProcess "$install\core\ka-client.exe" @('install-codex', '--progress') $Fresh -Capture -CaptureErrors
+    $stdout = $probe.StandardOutput.ReadToEndAsync()
+    $stderr = $probe.StandardError.ReadToEndAsync()
+    if (!$probe.WaitForExit(180000)) { $probe.Kill($true); throw 'Repeat Codex installation timed out.' }
+    if ($probe.ExitCode) { throw "Repeat Codex installation failed with $($probe.ExitCode)." }
+    if ($stderr.Result.Length) { throw 'Repeat Codex installation exposed installer diagnostics.' }
+    $stages = ''
+    foreach ($line in ($stdout.Result -split '\r?\n')) {
+        if ($line -ceq '' -or $line -cmatch '^V[0-9]+\.[0-9]+\.[0-9]+$') { continue }
+        if ($line -cnotmatch '^S[1-6]$') { throw 'Unexpected text in the Codex progress stream.' }
+        $stages += $line[1]
+    }
+    if ($stages -notmatch '^1+2+3*4*5+6+$') { throw "Missing or misordered Codex progress stages ($stages)." }
+    Write-Host 'Repeated install emitted only Codex progress stages and optional version information.'
 }
 function Test-AndCloseSetup([Diagnostics.Process]$Process, [hashtable]$Fresh) {
     try {
         if ($Fresh) {
             Wait-SetupTitle $Process 'Install Codex · AI KaRiLaA'
             $standalone = Join-Path $Fresh.LOCALAPPDATA 'Programs\OpenAI\Codex\bin\codex.exe'
-            if (Test-Path -LiteralPath $standalone) { throw 'Codex installed before the user confirmed.' }
-            [SetupWindow]::Enter($Process.MainWindowHandle, $Process.Id)
-            Wait-SetupTitle $Process 'Ready · AI KaRiLaA' 660
             $saved = Join-Path $Fresh.LOCALAPPDATA 'AI Karilaa\codex.path'
+            if (Test-Path -LiteralPath $standalone) { throw 'Codex installed before the user confirmed.' }
+            $window = $Process.MainWindowHandle
+            $failure = 'Check setup · AI KaRiLaA (68)'
+            # Block the temporary profile's Codex directory with a regular
+            # file. CreateNew refuses to overwrite an existing file or folder.
+            $blocker = $Fresh.CODEX_HOME
+            [IO.File]::Open($blocker, [IO.FileMode]::CreateNew).Dispose()
+            try {
+                [SetupWindow]::Enter($window, $Process.Id)
+                Wait-SetupTitle $Process $failure 120
+                if ($Process.MainWindowHandle -ne $window -or (Test-Path -LiteralPath $saved) -or (Test-Path -LiteralPath $standalone)) {
+                    throw 'Failed installation closed setup or recorded a Codex installation.'
+                }
+            } finally {
+                [IO.File]::Delete($blocker)
+            }
+            [SetupWindow]::Enter($window, $Process.Id)
+            Wait-SetupTitle $Process 'Ready · AI KaRiLaA' 660 -Leaving $failure
+            if ($Process.MainWindowHandle -ne $window) { throw 'Retry replaced the setup window.' }
+            Write-Host 'Codex folder conflict reported error 68 and recovered in the same window.'
             if (!(Test-Path -LiteralPath $standalone) -or (Get-Content -LiteralPath $saved -Raw) -ne $standalone) {
                 throw 'The official installation was not discovered in the new profile.'
             }
@@ -128,6 +171,19 @@ function Test-AndCloseSetup([Diagnostics.Process]$Process, [hashtable]$Fresh) {
             }
             if ($version -notmatch '^\d+\.\d+\.\d+$' -or [version]$version -lt [version]'0.177.1') { throw 'Incompatible Codex version.' }
             Write-Host "Fresh profile installed and detected official Codex CLI $version."
+            # Reproduce a failed Windows 11 PATH junction without changing
+            # the real profile or moving any part of the OpenAI installation.
+            $missingLink = $Fresh.Clone()
+            $missingLink.LOCALAPPDATA = Join-Path $Fresh.USERPROFILE 'Without link'
+            $selected = Join-Path $Fresh.CODEX_HOME 'packages\standalone\current\bin\codex.exe'
+            $detected = Join-Path $missingLink.LOCALAPPDATA 'AI Karilaa\codex.path'
+            $probe = Start-FreshProcess "$install\core\ka-client.exe" @('check') $missingLink -Capture
+            if (!$probe.WaitForExit(45000)) { $probe.Kill($true); throw 'Standalone discovery timed out.' }
+            if ($probe.ExitCode -or (Get-Content -LiteralPath $detected -Raw) -ne $selected) {
+                throw 'Could not use the selected Codex release without its Windows PATH link.'
+            }
+            Write-Host 'Codex works without its Windows PATH junction.'
+            Test-InstallProgress $Fresh
         } else {
             Wait-SetupTitle $Process 'Ready · AI KaRiLaA'
         }
@@ -146,9 +202,11 @@ function Test-FreshInstall {
         APPDATA = Join-Path $user 'AppData\Roaming'
         LOCALAPPDATA = Join-Path $user 'AppData\Local'
         CODEX_HOME = Join-Path $user '.codex'
+        TEMP = Join-Path $user 'Temp'
+        TMP = Join-Path $user 'Temp'
         PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
     }
-    New-Item -ItemType Directory -Force -Path $fresh.APPDATA, $fresh.LOCALAPPDATA | Out-Null
+    New-Item -ItemType Directory -Force -Path $fresh.APPDATA, $fresh.LOCALAPPDATA, $fresh.TEMP | Out-Null
     # The official installer updates the real HKCU PATH even with an isolated
     # profile. Preserve expansion tokens and the registry value's original type.
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)

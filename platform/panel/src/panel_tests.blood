@@ -110,5 +110,70 @@ test "Windows prerequisites render and the default action follows the verified s
             else { assert s.action == .None }
         }
         for code in 43u8..49u8 { assert install_message(lang, code) != install_message(lang, 1) }
+        for code in 61u8..75u8 { assert install_message(lang, code) != install_message(lang, 1) }
+        for stage in 1u8..7u8 { assert install_stage_text(lang, stage) != install_stage_text(lang, 0) }
+    }
+}
+
+test "installer diagnostics copy only codes, known stages and stable version numbers" {
+    let s = State { client_version: "0.0.8", install_stage: 3, install_version: "0.180.0",
+        install_error: 61, install_exit: 1, install_http: 403, install_seconds: 125,
+        site: "private", folder: "private", code: "K2.private", progress: "private" }
+    let report = install_report(s)
+    assert report.contains("AI KaRiLaA 0.0.8") && report.contains("OpenAI Codex CLI 0.180.0")
+    assert report.contains("3/6") && report.contains(install_stage_text("en", 3)) && report.contains("2:05")
+    assert report.contains("Error 61 · Exit 1 · HTTP 403") && report.contains(install_message("en", 61))
+    assert !report.contains("private")
+    s.install_version = "0.1.0\nprivate"
+    s.client_version = "1.private.0"
+    assert !install_report(s).contains("private")
+    assert elapsed(0) == "0:00" && elapsed(59) == "0:59" && elapsed(60) == "1:00"
+    assert install_codes("en", 47, 0, 0) == "Error 47"
+    assert install_codes("en", 47, 0, 999) == "Error 47"
+    assert install_codes("uk", 61, 0, 404) == "Помилка 61 · HTTP 404"
+    assert install_codes("ru", 47, 1, 0) == "Ошибка 47 · Код выхода 1"
+}
+
+test "setup and settings show installer stages and keep diagnostics and retry visible" {
+    for lang in ["en", "ru", "uk"] {
+        for wizard in [true, false] {
+            let s = State { wizard, pairing: wizard, page: 2, lang: lang.clone(), dark: lang != "ru",
+                prerequisite: if wizard { .Codex } else { .Off }, progress: "Installing",
+                install_version: "0.180.0", install_stage: 3, install_seconds: 125 }
+            let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
+            let host = ui.Window.headless(theme(s))
+            let content = ui.key("window").child("content")
+            let active = if wizard { content } else { ui.key("progress").child("codex") }
+            let stage = active.child("installation")
+            let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+            assert w.slab.v.decl.find(stage.child("heading").child("time")).is_some()
+            assert w.slab.v.decl.find(stage.child("stages").child("step-6")).is_some()
+            assert !w.slab.v.decl.find(stage.child("diagnostics")).is_some()
+            if wizard { assert window_title(s) == tr(lang, "Installing Codex · AI KaRiLaA", "Установка Codex · AI KaRiLaA", "Встановлення Codex · AI KaRiLaA") }
+            let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+            assert s.action == .None
+            s.progress = ""
+            s.install_error = 47
+            s.install_http = 503
+            s.install_exit = 255
+            s.codex_version = "0.177.1"
+            w.invalidate()
+            let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+            let card = content.child("installation")
+            let diagnostics = card.child("diagnostics")
+            let copy = w.rect_of(diagnostics.child("copy")) ?? ui.Rect.zero()
+            let codes = w.rect_of(diagnostics.child("codes")) ?? ui.Rect.zero()
+            let retry = if wizard { content.child("actions").child("install") }
+                else { content.child("software").child("Codex CLI").child("install") }
+            let retry_rect = w.rect_of(retry) ?? ui.Rect.zero()
+            assert copy.h > 0.0 && copy.right() <= 792.0 && copy.bottom() <= 480.0
+            assert codes.w > 0.0 && codes.right() <= copy.x
+            assert retry_rect.h > 0.0 && retry_rect.bottom() <= 480.0
+            let _ = on(mut s, .CopyDetails, ui.Cmds.new<Msg>())
+            assert s.copy_details && s.action == .None
+            s.copy_result = .Some(true)
+            let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+            assert s.action == .Codex && !s.copy_result.is_some()
+        }
     }
 }

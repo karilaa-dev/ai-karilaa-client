@@ -34,7 +34,7 @@ fn documents() -> str needs { Win, std.sys.Env } {
 fn prerequisites(mut d: Desktop, install: bool) -> bool
     needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     stop_scan(mut d)
-    d.model.install_error = 0
+    panel.reset_install(mut d.model)
     let lang = d.model.lang.clone()
     if install {
         let result = dialog_task(mut d, core(d.base, "install-codex"), "", false,
@@ -47,6 +47,7 @@ fn prerequisites(mut d: Desktop, install: bool) -> bool
             return true
         }
     }
+    panel.reset_install(mut d.model)
     d.model.prerequisite = .Checking
     let shell = dialog_task(mut d, core(d.base, "shell"), "", false,
         tr(lang, "Checking Windows PowerShell…", "Проверка Windows PowerShell…", "Перевірка Windows PowerShell…"))

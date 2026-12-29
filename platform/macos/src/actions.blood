@@ -1,6 +1,6 @@
 namespace status
 
-struct ProgressPanel { window: Obj, spinner: Obj, cancel: Option<Obj> }
+struct ProgressPanel { window: Obj, spinner: Obj, text: Obj, cancel: Option<Obj> }
 
 // A modeless NSPanel keeps the browser accessible. Build only the controls
 // we display instead of presenting an NSAlert outside its modal lifecycle.
@@ -28,7 +28,7 @@ fn progress_panel(label: str, target: Option<Obj>, lang: str) -> ProgressPanel n
         Cocoa.add(content, button)
         cancel = .Some(button)
     }
-    ProgressPanel { window, spinner, cancel }
+    ProgressPanel { window, spinner, text, cancel }
 }
 
 fn dismiss_progress(panel: ProgressPanel) needs { Cocoa } {
@@ -37,25 +37,70 @@ fn dismiss_progress(panel: ProgressPanel) needs { Cocoa } {
     Cocoa.release(panel.window)
 }
 
-// Keep the menu and progress window responsive while the helper is running.
-fn progress(app: Obj, exe: str, action: str, label: str) -> bool needs { Cocoa, std.sys.Process } {
-    progress_code(app, exe, action, label, "", .None) == 0
+// Codex installs have two lines. Pairing and app updates keep the original panel.
+fn install_detail(view: ProgressPanel) -> Obj needs { Cocoa } {
+    Cocoa.set_frame(view.text, Rect { x: 66.0, y: 38.0, width: 336.0, height: 20.0 })
+    let detail = Cocoa.label(Cocoa.fields(), ns("OpenAI Codex CLI · 0:00"))
+    Cocoa.set_frame(detail, Rect { x: 66.0, y: 14.0, width: 336.0, height: 20.0 })
+    Cocoa.add(Cocoa.content(view.window), detail)
+    detail
+}
+
+fn show_install(view: ProgressPanel, detail: Obj, s: panel.State) needs { Cocoa } {
+    Cocoa.set_text(view.text, ns(panel.install_step(s)))
+    let version = if s.install_version.is_empty() { "" } else { " ${s.install_version}" }
+    Cocoa.set_text(detail, ns("OpenAI Codex CLI$version · ${panel.elapsed(s.install_seconds)}"))
+}
+
+fn install_codex(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
+    let s = panel.State { lang: lang.clone() }
+    let label = panel.install_step(s)
+    let result = run_progress(app, exe, "install-codex", label, "", .None, mut s)
+    if result == 0 && invoke(exe, "check") { return true }
+    if result == 0 { s.install_stage = 5 }
+    s.install_error = if result == 0 { 43 } else if result == 1 { 73 } else { result }
+    notify(panel.install_report(s))
+    false
 }
 
 fn progress_code(app: Obj, exe: str, action: str, label: str, data: str, target: Option<Obj>) -> u8 needs { Cocoa, std.sys.Process } {
-    let child = try { std.sys.spawn_io(command(exe, action), std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
+    let s = panel.State { lang: language() }
+    run_progress(app, exe, action, label, data, target, mut s)
+}
+
+// Keep the menu and progress window responsive while the helper is running.
+fn run_progress(app: Obj, exe: str, action: str, label: str, data: str, target: Option<Obj>, mut s: panel.State) -> u8 needs { Cocoa, std.sys.Process } {
+    let cmd = command(exe, action)
+    let installing = action == "install-codex"
+    if installing { cmd.args.push("--progress") }
+    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
     if !data.is_empty() {
         try { child.write_all(data)? } catch { _ => { child.abort(); return 1 } }
     }
     child.close_stdin()
-    let panel = progress_panel(label, target, language())
-    defer dismiss_progress(panel)
-    Cocoa.center(panel.window)
-    Cocoa.front(panel.window, 0)
-    Cocoa.start_animation(panel.spinner, 0)
+    let view = progress_panel(label, target, s.lang)
+    defer dismiss_progress(view)
+    let detail: Option<Obj> = if installing { .Some(install_detail(view)) } else { .None }
+    let process = Cocoa.process(Cocoa.processes())
+    let start = Cocoa.uptime(process)
+    let pending = ""
+    Cocoa.center(view.window)
+    Cocoa.front(view.window, 0)
+    Cocoa.start_animation(view.spinner, 0)
     loop {
         step(app)
         let status = try { child.try_wait()? } catch { _ => { child.abort(); return 1 } }
+        if detail is .Some(field) {
+            // Read after polling, including on exit, to keep the last diagnostic.
+            let stage = s.install_stage
+            let version = s.install_version.clone()
+            let seconds = s.install_seconds
+            panel.read_install(mut s, mut child, mut pending)
+            s.install_seconds = (Cocoa.uptime(process) - start).to_u64()
+            if s.install_stage != stage || s.install_version != version || s.install_seconds != seconds {
+                show_install(view, field, s)
+            }
+        }
         if status is .Some(exit) {
             child.abort()
             return match exit {
@@ -63,7 +108,7 @@ fn progress_code(app: Obj, exe: str, action: str, label: str, data: str, target:
                 _ => 1,
             }
         }
-        if panel.cancel is .Some(button) && selected(button) {
+        if view.cancel is .Some(button) && selected(button) {
             child.abort()
             return 130
         }

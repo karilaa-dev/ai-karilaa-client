@@ -74,13 +74,19 @@ fn run_tray(mut d: Desktop, mut monitor: std.sys.IoChild, mut activity: Activity
             stop_scan(mut d)
             let install = core(d.base, "install-codex")
             let lang = d.model.lang.clone()
+            if d.window.is_none() { let _ = open_panel(mut d, false); stop_scan(mut d) }
+            d.model.page = 2
             let status = if d.window.is_some() {
                 dialog_task(mut d, install, "", false,
                     tr(lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…"))
             } else if invoke(install) { Result.Exit(0) } else { Result.Exit(1) }
             if status is .Exit(code) && code != 0 {
-                let _ = Win.alert(owner(w), wide(tr(lang, "Codex update failed.", "Не удалось обновить Codex.", "Не вдалося оновити Codex.")), wide("AI KaRiLaA"), 48)
-            }
+                d.model.install_error = code
+                if d.window.is_none() {
+                    let _ = Win.alert(owner(w), wide(panel.install_message(lang, code)), wide("AI KaRiLaA"), 48)
+                }
+            } else { panel.reset_install(mut d.model) }
+            if status is .Cancel { close_panel(mut d) }
             if d.window.is_some() { scan(mut d) }
         }
         if activity.active { activity.active = false; let _ = Win.notify(1, activity.idle) }

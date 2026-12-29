@@ -1,0 +1,63 @@
+namespace panel
+
+pub fn reset_install(mut s: State) {
+    s.copy_result = .None
+    s.copy_details = false
+    s.install_error = 0
+    s.install_stage = 0
+    s.install_http = 0
+    s.install_exit = 0
+    s.install_seconds = 0
+    s.install_version = ""
+}
+
+// The worker owns the installer. Only short, typed updates reach the UI.
+pub fn parse_install(mut s: State, raw: str) {
+    let line = raw.trim()
+    if line.len() < 2 || line.len() > 21 { return }
+    if line.starts_with("V") {
+        let version = try { std.text.strip_prefix(line, "V")? } catch { _ => return }
+        if !version_label(version).is_empty() { s.install_version = version.clone() }
+        return
+    }
+    let n = 0u32
+    for i in 1u64..line.len() {
+        let b = line.byte(i)
+        if b < 48 || b > 57 || i > 3 { return }
+        n = n * 10 + (b - 48).to_u32()
+    }
+    if line.starts_with("S") && n >= 1 && n <= 6 { s.install_stage = n.to_u8() }
+    if line.starts_with("X") && n >= 1 && n <= 255 { s.install_exit = n.to_u8() }
+    if line.starts_with("H") && n >= 100 && n <= 599 { s.install_http = n }
+}
+
+fn consume_install(mut s: State, mut pending: str, chunk: str) {
+    pending.push(chunk)
+    let lines = pending.split("\n")
+    if lines.is_empty() { return }
+    for i in 0u64..(lines.len() - 1) { parse_install(mut s, lines[i]) }
+    let tail = lines[lines.len() - 1].clone()
+    pending = if tail.len() > 24 { "" } else { move tail }
+}
+
+pub fn read_install(mut s: State, mut child: std.sys.IoChild, mut pending: str) {
+    for _ in 0u64..8u64 {
+        let bytes = std.bytes.Bytes.new()
+        let count = try { child.read_stdout_within(mut bytes, 0)? } catch { _ => 0 }
+        if count == 0 { return }
+        let chunk = try { bytes.to_str()? } catch { _ => continue }
+        consume_install(mut s, mut pending, chunk)
+    }
+}
+
+test "progress survives split records and rejects untrusted details" {
+    let s = State {}
+    let pending = ""
+    consume_install(mut s, mut pending, "S1\r\nS2\nV0.18")
+    assert s.install_stage == 2
+    consume_install(mut s, mut pending, "0.0\nS3\nH403\nX1\nV0.180.0/home\nX999\nH999\nS8\n")
+    assert s.install_stage == 3 && s.install_version == "0.180.0"
+    assert s.install_http == 403 && s.install_exit == 1
+    reset_install(mut s)
+    assert s.install_stage == 0 && s.install_version.is_empty() && s.install_http == 0 && s.install_exit == 0
+}

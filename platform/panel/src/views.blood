@@ -193,7 +193,8 @@ fn update_row(s: State, mut v: ui.View<Msg>, name: str, version: str, available:
                 else { tr(s.lang, "Unknown version", "Версия неизвестна", "Версія невідома") }
             v.text("version", label, note)
         }
-        let label = if name == "Codex CLI" && version.is_empty() { tr(s.lang, "Install", "Установить", "Установити") }
+        let label = if name == "Codex CLI" && s.install_error != 0 { tr(s.lang, "Try again", "Повторить", "Повторити") }
+            else if name == "Codex CLI" && version.is_empty() { tr(s.lang, "Install", "Установить", "Установити") }
             else { tr(s.lang, "Update", "Обновить", "Оновити") }
         button(s, mut v, "install", label, ui.kit.ButtonStyle { kind: if available { .Primary } else { .Secondary },
             disabled: !available || s.busy }, move action)
@@ -208,8 +209,9 @@ fn updates(s: State, mut v: ui.View<Msg>) {
     v.col("software", ui.Box { style: card }) { mut v =>
         update_row(s, mut v, "AI KaRiLaA", s.client_version, s.available, .Update)
         line(s, mut v, "divider")
-        update_row(s, mut v, "Codex CLI", s.codex_version, s.codex_update || s.codex_version.is_empty(), .Codex)
+        update_row(s, mut v, "Codex CLI", s.codex_version, can_install_codex(s), .Codex)
     }
+    if s.install_error != 0 { install_status(s, mut v) }
     v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
         if s.busy {
             v.text_box("busy", tr(s.lang, "Updates are paused during a chat.", "Дождитесь завершения работы в чатах.", "Дочекайтеся завершення роботи в чатах."), .Fill, .Hug, note)
@@ -230,7 +232,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
         v.col("progress", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center, style: background }) { mut v =>
             ui.kit.spinner(mut v, "spinner", 24.0, p.accent)
-            v.text("message", s.progress, text)
+            if s.install_stage != 0 {
+                v.col("codex", ui.Box { w: .Fixed(528.0) }) { mut v => install_status(s, mut v) }
+            } else { v.text("message", s.progress, text) }
             button(s, mut v, "cancel", tr(s.lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, .Cancel)
         }
         return

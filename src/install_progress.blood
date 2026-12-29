@@ -1,0 +1,199 @@
+namespace karilaa
+
+// Never relay command lines, paths, proxy responses or raw installer logs.
+struct Install {
+    progress: bool,
+    stage: u8 = 0,
+    version: str = "",
+    failure: u8 = 0,
+    link_failed: bool = false,
+}
+
+fn event(state: Install, record: str) needs { std.sys.Stdio } {
+    if state.progress {
+        try { let _ = std.sys.Stdio.write_out_or_broken_pipe("$record\n")? } catch { _ => () }
+    }
+}
+
+fn advance(mut state: Install, stage: u8) needs { std.sys.Stdio } {
+    if stage <= state.stage { return }
+    state.stage = stage
+    event(state, "S$stage")
+}
+
+fn installer_failure(message: str) -> u8 {
+    let line = std.text.lower(message)
+    if line.contains("checksum") || line.contains("sha-256 digest") { return 67 }
+    if line.contains("trustfailure") || line.contains("securechannelfailure") || line.contains("certificate") || line.contains("tls") { return 62 }
+    if line.contains("timed out") || line.contains("timeout") { return 70 }
+    if line.contains("access is denied") || line.contains("permission denied") || line == "ka:denied" { return 63 }
+    if line.contains("in use") || line.contains("being used by another process") || line.contains("install lock") { return 64 }
+    if line.contains("not enough space") || line.contains("no space left") || line.contains("disk full") { return 65 }
+    if line.contains("expected package layout") || line.contains("tar: error") || line.contains("extract archive") { return 66 }
+    if line.contains("cannot replace older") || line.contains("refusing to replace") || line.contains("refusing to retarget") || line == "ka:conflict" { return 68 }
+    if line.contains("running scripts is disabled") || line.contains("execution policy") || line == "ka:policy" { return 69 }
+    if line.contains("unsupported platform") || line.contains("unsupported architecture") { return 71 }
+    if line.contains("failed verification") || line.contains("did not report expected version") { return 72 }
+    if line == "ka:dependency" || line.contains("command not found") || line.contains("is required to install codex") || line.contains("is required to verify the codex download") { return 74 }
+    if line == "ka:download" { return 46 }
+    if line.starts_with("ka:web=") || line.contains("could not resolve") || line.contains("failed to connect")
+        || line.contains("could not fetch github") || line.contains("failed to resolve the latest") { return 61 }
+    0
+}
+
+fn installer_line(mut state: Install, raw: str) needs { std.sys.Stdio } {
+    let line = raw.trim()
+    if line == "KA:resolved" { advance(mut state, 2); return }
+    if line.starts_with("==> Resolved version: ") {
+        let version = try { std.text.strip_prefix(line, "==> Resolved version: ")? } catch { _ => return }
+        if version_number(version).is_some() && state.version.is_empty() {
+            state.version = version.clone()
+            event(state, "V$version")
+        }
+        return
+    }
+    if line.starts_with("==> Downloading Codex CLI") { advance(mut state, 3); return }
+    if line.starts_with("==> Installing standalone") || line.starts_with("==> PATH ") || line == "KA:link" {
+        advance(mut state, 4)
+        if line == "KA:link" { state.link_failed = true }
+        return
+    }
+    if line.starts_with("KA:http=") || line.starts_with("curl: (22) ") {
+        let words = line.replace("=", " ").split(" ")
+        let http = try { std.num.parse_u64(words[words.len() - 1])? } catch { _ => 0 }
+        if http >= 400 && http <= 599 {
+            event(state, "H$http")
+            state.failure = 61
+        }
+        return
+    }
+    let failure = installer_failure(line)
+    if failure != 0 { state.failure = failure }
+}
+
+fn install_stream(cmd: std.sys.Command, mut state: Install) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .MergeStdout
+    let child = try { std.sys.spawn_io(cmd, options)? } catch { _ => return 73 }
+    defer child.abort()
+    child.close_stdin()
+    let timer = std.time.Timer.start()
+    let pending = std.bytes.Bytes.new()
+    loop {
+        if timer.elapsed_ms() >= 600000 { return 70 }
+        let bytes = std.bytes.Bytes.new()
+        let count = try { child.read_stdout_within(mut bytes, 200000000)? } catch {
+            std.sys.IoError { kind, path: _ } => {
+                if kind is .TimedOut { continue }
+                return 47
+            }
+        }
+        for i in 0u64..bytes.len() {
+            let b = bytes.byte(i)
+            if b == 10 {
+                let line = try { pending.to_str()? } catch { _ => "" }
+                installer_line(mut state, line)
+                pending.clear()
+            } else if pending.len() < 2048 { pending.push_byte(b) }
+        }
+        if count != 0 { continue }
+        let status = try { child.try_wait()? } catch { _ => return 47 }
+        let .Some(exit) = status else { std.time.sleep(std.time.millis(20)); continue }
+        let code = match exit { .Code { code } => code, _ => 47 }
+        if code == 0 { return 0 }
+        if pending.len() > 0 {
+            let line = try { pending.to_str()? } catch { _ => "" }
+            installer_line(mut state, line)
+        }
+        event(state, "X$code")
+        if state.failure != 0 { return state.failure }
+        if state.stage == 1 { return 46 }
+        return 47
+    }
+}
+
+fn install_script() -> str {
+    let d = "$"
+    let script = ""
+    script.push("${d}ErrorActionPreference='Stop'; ")
+    script.push("${d}ProgressPreference='SilentlyContinue'; ")
+    script.push("try { ")
+    script.push("if (${d}env:CODEX_HOME -and (Test-Path -LiteralPath ${d}env:CODEX_HOME -PathType Leaf)) { Write-Output 'KA:conflict'; exit 1 }; ")
+    script.push("if (!(Get-Command tar.exe -CommandType Application -ErrorAction SilentlyContinue)) { Write-Output 'KA:dependency'; exit 1 }; ")
+    script.push("${d}installer=Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri https://chatgpt.com/codex/install.ps1; ")
+    script.push("if (${d}installer -isnot [string] -or ${d}installer -match '^\\s*<') { Write-Output 'KA:download'; exit 1 }; ")
+    script.push("Write-Output 'KA:resolved'; ")
+    script.push("Invoke-Expression -Command ${d}installer; ")
+    script.push("} catch { ")
+    script.push("Set-StrictMode -Off; ")
+    script.push("${d}ex=${d}_.Exception; ")
+    script.push("if (${d}_.FullyQualifiedErrorId -like 'PathNotFound,*NewItemCommand' -and (${d}ex.ItemName -like '*\\packages\\standalone\\current\\bin' -or ${d}_.TargetObject -like '*\\packages\\standalone\\current\\bin' -or ${d}ex.Message -like '*\\packages\\standalone\\current\\bin*')) { Write-Output 'KA:link' }; ")
+    script.push("if (${d}ex.Response.StatusCode) { Write-Output ('KA:http='+[int]${d}ex.Response.StatusCode) }; ")
+    script.push("if (${d}ex -is [System.Net.WebException]) { Write-Output ('KA:web='+${d}ex.Status) }; ")
+    script.push("if (${d}ex -is [System.UnauthorizedAccessException]) { Write-Output 'KA:denied' }; ")
+    script.push("if (${d}ex -is [System.Management.Automation.PSSecurityException]) { Write-Output 'KA:policy' }; ")
+    script.push("Write-Output ${d}ex.Message; ")
+    script.push("exit 1; ")
+    script.push("} ")
+    script
+}
+
+// Never mask a failed download or a failed integrity check by accepting an
+// older CLI. Recovery is limited to PowerShell's second junction failing
+// after the official installer verified and selected this exact release.
+fn selected_release(home: str, exe: str, expected: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    if !compatible(home, exe) { return false }
+    if expected.is_empty() { return true }
+    let cmd = executor_command(exe, home)
+    cmd.args = ["--version"]
+    cmd.timeout_ns = 10000000000
+    try { std.sys.Process.run(cmd)?.stdout.trim() == "codex-cli $expected" } catch { _ => false }
+}
+
+fn install_codex(home: str, progress: bool) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return 45 }
+    if !check_shell() { return 44 }
+    let state = Install { progress }
+    advance(mut state, 1)
+    let cmd = std.sys.command(if windows() { powershell() } else { "/bin/sh" })
+    if windows() {
+        cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", install_script()]
+    } else {
+        let fetch = std.sys.command("/usr/bin/curl")
+        fetch.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+            "--max-time", "30", "https://chatgpt.com/codex/install.sh"]
+        let result = try { std.sys.Process.run_status(fetch)? } catch { _ => return 74 }
+        if !(result.status is .Code(0)) {
+            let code = match result.status { .Code { code } => code, _ => 1 }
+            event(state, "X$code")
+            for line in result.stderr.lines() { installer_line(mut state, line) }
+            if state.failure != 0 { return state.failure }
+            return 46
+        }
+        if !result.stdout.starts_with("#!") { return 46 }
+        cmd.args = ["-c", result.stdout.clone()]
+        advance(mut state, 2)
+    }
+    cmd.env = .Some(installer_env(windows()))
+    cmd.cwd = home.clone()
+    let status = install_stream(cmd, mut state)
+    if status != 0 && !(windows() && status == 47 && state.link_failed && !state.version.is_empty()) { return status }
+    advance(mut state, 4)
+    advance(mut state, 5)
+    let exe = if state.link_failed { package_path() } else { standalone_path() }
+    if !selected_release(home, exe, state.version) { return 72 }
+    advance(mut state, 6)
+    if !save_private(home, "codex.path", exe) { return 48 }
+    0
+}
+
+test "installer errors have distinct remedies" {
+    assert installer_failure("KA:conflict") == 68
+    assert installer_failure("KA:web=TrustFailure") == 62
+    assert installer_failure("KA:web=NameResolutionFailure") == 61
+    assert installer_failure("Downloaded Codex archive checksum did not match expected digest") == 67
+    assert installer_failure("Permission denied") == 63
+    assert installer_failure("No space left on device") == 65
+    assert installer_failure("Cannot replace older standalone install without confirmation") == 68
+    assert installer_failure("KA:link") == 0
+}

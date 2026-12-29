@@ -1,0 +1,111 @@
+namespace panel
+
+pub fn install_stage_text(lang: str, stage: u8) -> str {
+    match stage {
+        1 => tr(lang, "Downloading the OpenAI installer", "Загрузка установщика OpenAI", "Завантаження інсталятора OpenAI"),
+        2 => tr(lang, "Finding the latest Codex release", "Поиск последней версии Codex", "Пошук останньої версії Codex"),
+        3 => tr(lang, "Downloading the Codex package", "Загрузка пакета Codex", "Завантаження пакета Codex"),
+        4 => tr(lang, "Installing Codex CLI", "Установка Codex CLI", "Встановлення Codex CLI"),
+        5 => tr(lang, "Checking that Codex runs", "Проверка запуска Codex", "Перевірка запуску Codex"),
+        6 => tr(lang, "Saving the Codex location", "Сохранение пути к Codex", "Збереження шляху до Codex"),
+        _ => tr(lang, "Checking prerequisites", "Проверка компонентов", "Перевірка компонентів"),
+    }
+}
+
+pub fn install_codes(lang: str, code: u8, exit_code: u8, http: u32) -> str {
+    let result = ""
+    if code != 0 {
+        let error = tr(lang, "Error", "Ошибка", "Помилка")
+        result.push("$error $code")
+    }
+    if exit_code != 0 {
+        if !result.is_empty() { result.push(" · ") }
+        let label = tr(lang, "Exit", "Код выхода", "Код виходу")
+        result.push("$label $exit_code")
+    }
+    if http >= 100 && http <= 599 {
+        if !result.is_empty() { result.push(" · ") }
+        result.push("HTTP $http")
+    }
+    result
+}
+
+// Only allow stable version numbers into the diagnostic and the clipboard.
+// In particular, never include installer output, site, profile or pairing data.
+fn version_label(value: str) -> str {
+    if value.len() > 20 { return "" }
+    let parts = value.split(".")
+    if parts.len() != 3 { return "" }
+    for part in parts {
+        if part.is_empty() || part.len() > 6 { return "" }
+        for i in 0u64..part.len() {
+            if part.byte(i) < 48 || part.byte(i) > 57 { return "" }
+        }
+    }
+    " $value"
+}
+
+pub fn elapsed(seconds: u64) -> str {
+    let mins = seconds / 60
+    let secs = seconds % 60
+    if secs < 10 { return "$mins:0$secs" }
+    "$mins:$secs"
+}
+
+pub fn install_step(s: State) -> str {
+    let title = install_stage_text(s.lang, s.install_stage)
+    if s.install_stage == 0 || s.install_stage > 6 { return move title }
+    "${s.install_stage}/6   $title"
+}
+
+pub fn install_report(s: State) -> str {
+    let report = "AI KaRiLaA${version_label(s.client_version)}\nOpenAI Codex CLI${version_label(s.install_version)}\n"
+    report.push(install_step(s))
+    if s.install_stage != 0 { report.push(" · ${elapsed(s.install_seconds)}") }
+    report.push("\n${install_codes(s.lang, s.install_error, s.install_exit, s.install_http)}\n")
+    report.push(install_message(s.lang, s.install_error))
+    report
+}
+
+fn install_status(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    let failed = s.install_error != 0
+    let card = settings_card(s, mut v)
+    let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(p.ink) })
+    let meta = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+    v.col("installation", ui.Box { style: card, pad: ui.Insets.xy(16.0, 12.0), gap: 10.0 }) { mut v =>
+        v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text_box("stage", install_step(s), .Fill, .Hug, title)
+            if s.install_stage != 0 {
+                let version = version_label(s.install_version)
+                if !version.is_empty() { v.text("version", "Codex$version", meta) }
+                v.text("time", elapsed(s.install_seconds), meta)
+            }
+        }
+        // These are real stages, not a guessed download percentage.
+        if s.install_stage > 0 && s.install_stage <= 6 {
+            v.row("stages", ui.Box { gap: 4.0 }) { mut v =>
+                for step in 1u8..7u8 {
+                    let color = if step > s.install_stage { p.line }
+                        else if failed && step == s.install_stage { p.danger } else { p.accent }
+                    let segment = v.style(ui.Style { bg: .Some(color), radius: 2.0 })
+                    v.rect("step-$step", ui.Box { w: .Fill, h: .Fixed(4.0), style: segment })
+                }
+            }
+        }
+        if failed {
+            let reason = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.ink) })
+            let code = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
+            v.text_box("reason", install_message(s.lang, s.install_error), .Fill, .Hug, reason)
+            v.row("diagnostics", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("codes", install_codes(s.lang, s.install_error, s.install_exit, s.install_http), .Fill, .Hug, code)
+                let label = match s.copy_result {
+                    .Some(true) => tr(s.lang, "Copied", "Скопировано", "Скопійовано")
+                    .Some(false) => tr(s.lang, "Retry copy", "Скопировать снова", "Скопіювати знову")
+                    .None => tr(s.lang, "Copy details", "Скопировать данные", "Скопіювати дані")
+                }
+                button(s, mut v, "copy", label, ui.kit.ButtonStyle { kind: .Secondary }, .CopyDetails)
+            }
+        }
+    }
+}

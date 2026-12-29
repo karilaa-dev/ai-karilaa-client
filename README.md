@@ -27,6 +27,8 @@ At startup the client checks the installed CLI. It checks the previously selecte
 
 Run `ai-karilaa-windows-x64-setup.exe` as your regular user. The app opens automatically after installation. On **This PC**, check Windows PowerShell and choose **Install Codex** or **Update Codex** if prompted. The app uses OpenAI’s installer for your Windows account. When both tools show **Ready**, choose **Continue** to connect to your website. The default folder is **Documents\AI KaRiLaA**. Setup tests the Codex sandbox. If the first check fails, it asks before using the alternative Windows sandbox, which may need administrator approval. Setup stops if neither works.
 
+During installation, the app shows the current step, elapsed time and Codex version when available. If setup fails, select **Copy details** to share the error codes without sending file paths or raw installer logs. If PowerShell could not create the Codex link on PATH, choose **Check again**. AI KaRiLaA can use the verified standalone executable directly even if a separate terminal cannot find `codex`.
+
 ### macOS 15 or later on Apple Silicon
 
 Open `ai-karilaa-macos-arm64.dmg`, drag **AI KaRiLaA** to Applications and launch it. The default folder is **Documents/AI KaRiLaA**. Use ⌘V or Ctrl+V to paste your pairing code. To enable Full access during setup or later, read the timed warning and click **Enable**. macOS still controls which files your account can access. For protected files, choose **Open Settings** and grant AI KaRiLaA **Full Disk Access**, then reopen the app if prompted. The client no longer probes the macOS privacy database.

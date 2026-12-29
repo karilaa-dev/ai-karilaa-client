@@ -69,6 +69,11 @@ pub fn Window.step(mut w: Window, mut s: State) -> Action needs { ui.WindowHost 
         pasted(mut s, w.host.clipboard_read() ?? "")
         w.redraw()
     }
+    if s.copy_details {
+        s.copy_details = false
+        s.copy_result = .Some(w.host.clipboard_write(install_report(s)))
+        w.redraw()
+    }
     let kind = w.scene.step_host_with(s, mut w.host, draw)
     let active = w.scene.wants_frame()
     if !(kind is .Idle) || w.host.has_pending_submit() || w.host.needs_active_disarm(active) {
