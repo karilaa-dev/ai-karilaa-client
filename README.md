@@ -93,6 +93,8 @@ On Windows and Mac, open **Settings** from the tray or menu bar. **General** con
 
 You can run several chats at once on the same computer. Choose **Default** to give each new chat its own folder. If you deliberately choose the same project folder in two chats, both can modify the same files.
 
+With a website that supports upload recovery, the client stages browser attachments on your computer. If a send fails, you can retry. After the retry window expires, the website can ask the client to remove an abandoned upload. The client checks its local file identity and contents against a receipt created before publishing the file. It leaves changed files alone. The website checks whether another attachment uses the same path before requesting cleanup.
+
 **Settings → Computers** shows the versions reported by each connected client. When a newer stable version is available, choose the component to update and confirm. The client must be idle. Only the two built-in updaters can be requested. The website cannot supply an installer, URL or command. A pinned `AI_KARILAA_CODEX` installation requires manual updates. Check the reported version after the client reconnects.
 
 **Upgrading a Mac from v0.0.6 or earlier** requires one manual install. Quit AI KaRiLaA from the menu bar, open the [latest signed disk image](https://github.com/karilaa-dev/ai-karilaa-client/releases/latest/download/ai-karilaa-macos-arm64.dmg), and drag AI KaRiLaA to Applications. Choose **Replace** and reopen it from Applications. Pairing and preferences are stored outside the app and stay in place.

@@ -184,10 +184,8 @@ jobs:
 
           ### What’s new
 
-          - **Windows and Mac setup** now has two steps. **Preparation** checks your tools. **Connect** lets you choose your website and folder, then approve the request in your browser. Prefer a code? Choose **Use a code** to type, paste or edit the K2 code from **Settings → Computers**.
-          - **Windows Codex installation** defaults to **Just me**, using OpenAI’s official installer for your account. **All users** installs `OpenAI.Codex` system-wide through Microsoft WinGet and requires administrator approval. If you previously saw error 47, choose **Check again** first.
-          - **One website at a time.** Open **Settings → Connection → Disconnect…** before linking another site. Disconnecting keeps your files, chat history and app preferences. If the old site is offline, remove its entry in **Settings → Computers** when it is reachable.
-          - **Full access** is an app-wide permission under **Settings → General**. The warning now appears in the same window. Full access is off by default. Your choice carries over when you change websites. New chats still start in **Auto**.
+          - **Safer attachment recovery.** When a supported website sends an attachment, the client stages it locally until the website records a receipt. If a send fails, the client can verify the original file before cleaning it up, even after a reconnect.
+          - **Local edits stay on your computer.** Recovery checks file identity and contents locally. It detects edits even when the file size stays the same, and it works when the two clocks disagree. The website also protects files used by another message.
 
           ### Install or update
 
