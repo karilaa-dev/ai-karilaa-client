@@ -6,6 +6,10 @@ on:
         description: Try the updater from source on a disposable copy of the older app
         type: boolean
         default: false
+      published_worker_sha256:
+        description: Optionally use the worker from the latest signed disk image with this SHA256
+        type: string
+        required: false
       installed:
         description: Older signed release version without v
         default: '0.0.5'
@@ -34,6 +38,7 @@ jobs:
       - name: Test the published updater with a disposable installation
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          PUBLISHED_WORKER_SHA256: ${{ inputs.published_worker_sha256 }}
           INSTALLED: ${{ inputs.installed }}
           DIGEST: ${{ inputs.sha256 }}
         run: bash scripts/test-macos-update.sh

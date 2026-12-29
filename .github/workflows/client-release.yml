@@ -180,6 +180,12 @@ jobs:
           [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
           [[ -z $(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[] | .ref') ]]
           cat > notes.md <<'NOTES'
+          **Mac users on v0.0.6 or earlier need one manual install.** Download `ai-karilaa-macos-arm64.dmg` below. Quit AI KaRiLaA from the menu bar, open the disk image and drag the app to Applications. Choose **Replace** and reopen AI KaRiLaA from Applications. Your pairing and settings are preserved.
+
+          **Fixed Mac updates.** The updater now checks the signing identity correctly and replaces the app in one step. Use **Check for Updates…** in the menu bar to refresh immediately. If an installation fails, the app explains which step failed.
+
+          Windows and Mac check for updates every ten minutes. A failed check keeps the last known update available and retries after one minute.
+
           **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
 
           Download the Windows x64 installer, macOS Apple Silicon disk image, or Linux archive for your processor. Windows builds are signed and timestamped. The macOS app and disk image are signed and notarized. Verify your download against `SHA256SUMS`.
@@ -188,13 +194,7 @@ jobs:
 
           **Use a code** is available in setup if you cannot use a browser on the computer. Copy the full K2 code from Settings → Computers on the same website. Legacy pairing and bearer-token connections have been removed. Use a website running the updated server.
 
-          **New desktop settings.** Open **Settings** from the Mac menu bar or Windows tray. Check the client and Codex versions, install updates, change startup and access preferences, or pair with a different website. Setup and Settings use Blood UI.
-
-          **Run multiple chats on one computer.** Each chat keeps its own folder and permission mode. Choose **Default** for separate folders. Two chats pointed at the same folder can edit the same files. Concurrent resume fixes require the updated server.
-
-          In **Settings → Computers**, check installed versions and request client or Codex updates while the computer is idle.
-
-          This release uses the official Codex CLI and offers installation or updates during setup. Full access is off by default. You can enable it locally, then request it for a specific chat. Look for the activity indicator while the computer is in use. Use the Update menu item when a new signed release is available.
+          Open **Settings → Updates** in the app to check the installed versions of AI KaRiLaA and the official Codex CLI. You can also request updates from **Settings → Computers** on the website while the computer is idle. Full access is off by default.
 
           On Linux, run `curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash` as your regular user. The installer detects x86-64 or ARM64 and verifies the archive. Use `ai-karilaa status`, `ai-karilaa update` or `ai-karilaa codex update`. Run `ai-karilaa pair` to connect again.
 
