@@ -25,17 +25,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/client-setup
-      - name: Build and test the Windows client
+      - name: Build the Windows installer and tray
         if: runner.os == 'Windows'
-        run: ./scripts/build-core.ps1 "$env:RUNNER_TEMP/core"
+        run: |
+          ./scripts/package-windows.ps1 -StageOnly "$env:RUNNER_TEMP\stage"
+          ./scripts/package-windows.ps1 -PackOnly "$env:RUNNER_TEMP\stage"
       - name: Keep the test executable for the Win11 Devbox
         if: runner.os == 'Windows' && github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-test
-          path: ${{ runner.temp }}/core/ka-client.exe
+          path: |
+            ${{ runner.temp }}/stage/app/core/ka-client.exe
+            ${{ runner.temp }}/stage/app/AI KaRiLaA.exe
+            ${{ runner.temp }}/stage/app/logo.ico
           retention-days: 2
           if-no-files-found: error
+      - name: Verify installation, setup and uninstall
+        if: runner.os == 'Windows'
+        run: ./scripts/test-windows.ps1
       - name: Build the macOS client
         if: runner.os == 'macOS'
         run: ./scripts/build-core.sh "$RUNNER_TEMP/core"

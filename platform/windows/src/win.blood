@@ -1,0 +1,121 @@
+namespace tray
+
+// The Win32 ABI uses 64-bit handles on the x64 desktop target.
+@repr(C)
+struct Point { x: i32 = 0, y: i32 = 0 }
+
+@repr(C)
+struct Msg {
+    window: u64 = 0, kind: u32 = 0, w: u64 = 0, l: u64 = 0,
+    time: u32 = 0, x: i32 = 0, y: i32 = 0, reserved: u32 = 0,
+}
+
+extern service Win {
+    fn create(ex: u32, @ptr cls: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
+        owner: u64, id: u64, instance: u64, data: u64) -> u64 = "CreateWindowExW"
+    fn destroy(w: u64) -> i32 = "DestroyWindow"
+    fn show(w: u64, cmd: i32) -> i32 = "ShowWindow"
+    fn focus(w: u64) -> u64 = "SetFocus"
+    fn read(w: u64, @ptr mut buf: [u16], len: i32) -> i32 = "GetWindowTextW"
+    fn set(w: u64, @ptr text: [u16]) -> i32 = "SetWindowTextW"
+    fn send(w: u64, msg: u32, wp: u64, lp: u64) -> u64 = "SendMessageW"
+    fn alert(w: u64, @ptr text: [u16], @ptr caption: [u16], style: u32) -> i32 = "MessageBoxW"
+    fn font(i: i32) -> u64 = "GetStockObject"
+    fn proc(w: u64, index: i32, addr: u64) -> u64 = "SetWindowLongPtrW"
+    fn next(mut msg: Msg, w: u64, lo: u32, hi: u32, remove: u32) -> i32 = "PeekMessageW"
+    fn dialog(w: u64, mut msg: Msg) -> i32 = "IsDialogMessageW"
+    fn translate(msg: Msg) -> i32 = "TranslateMessage"
+    fn dispatch(msg: Msg) -> u64 = "DispatchMessageW"
+    fn load_image(h: u64, @ptr path: [u16], typ: u32, w: i32, ht: i32, flags: u32) -> u64 = "LoadImageW"
+    fn destroy_icon(icon: u64) -> i32 = "DestroyIcon"
+    fn notify(op: u32, @ptr bytes: [u8]) -> i32 = "Shell_NotifyIconW"
+    fn foreground(w: u64) -> i32 = "SetForegroundWindow"
+    fn cursor(mut xy: Point) -> i32 = "GetCursorPos"
+    fn menu() -> u64 = "CreatePopupMenu"
+    fn append(menu: u64, flags: u32, id: u64, @ptr text: [u16]) -> i32 = "AppendMenuW"
+    fn popup(menu: u64, flags: u32, x: i32, y: i32, r: i32, w: u64, rect: u64) -> u32 = "TrackPopupMenu"
+    fn free_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn mutex(sa: u64, owns: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn last_error() -> u32 = "GetLastError"
+    fn close(h: u64) -> i32 = "CloseHandle"
+    fn set_key(key: u64, @ptr path: [u16], @ptr name: [u16], typ: u32, @ptr value: [u16], size: u32) -> i32 = "RegSetKeyValueW"
+    fn delete_key(key: u64, @ptr path: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+    @c_symbol("ka_window_proc")
+    fn callback() -> std.ffi.CFn<fn(u64,u32,u64,u64) -> u64>
+}
+
+extern service Dispatch {
+    fn post(w: u64, msg: u32, wp: u64, lp: u64) -> i32 = "PostMessageW"
+    fn default_proc(w: u64, msg: u32, wp: u64, lp: u64) -> u64 = "DefWindowProcW"
+}
+
+// Post UI events back to the main Blood loop. Never keep a borrowed object in Win32.
+@c_fn("ka_window_proc")
+pub fn window_proc(w: u64, msg: u32, wp: u64, lp: u64) -> u64 {
+    provide { Dispatch } {
+        if msg == 0x0010 { let _ = Dispatch.post(w, 0x8002, 3, 0); return 0 }
+        if msg == 0x0111 && wp < 65536 { let _ = Dispatch.post(w, 0x8002, wp, 0); return 0 }
+        if msg == 0x8001 && (lp == 0x0205 || lp == 0x0202) {
+            let _ = Dispatch.post(w, 0x8002, 9, 0)
+            return 0
+        }
+        Dispatch.default_proc(w, msg, wp, lp)
+    }
+}
+
+fn wide(s: str) -> Vec<u16> {
+    let units = std.utf16.utf8_to_utf16(s)
+    units.push(0)
+    units
+}
+
+fn text(w: u64) -> str needs { Win } {
+    let buf = Vec.filled<u16>(4096, 0)
+    let n = Win.read(w, mut buf.items.slice_mut(0,4096), 4096)
+    if n <= 0 { return "" }
+    std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..n.to_u64()]).trim()
+}
+
+fn field(owner: u64, cls: str, label: str, id: u64, style: u32, x: i32, y: i32, width: i32, height: i32) -> u64 needs { Win } {
+    let w = Win.create(0, wide(cls), wide(label), 0x50000000 | style, x, y, width, height, owner, id, 0, 0)
+    let _ = Win.send(w, 0x30, Win.font(17), 1)
+    w
+}
+
+fn poll(window: u64, setup: bool) -> u64 needs { Win } {
+    let msg = Msg {}
+    while Win.next(mut msg, 0, 0, 0, 1) != 0 {
+        if msg.kind == 0x8002 { return msg.w }
+        if msg.kind == 0x12 { return 3 }
+        if setup && Win.dialog(window, mut msg) != 0 { continue }
+        let _ = Win.translate(msg)
+        let _ = Win.dispatch(msg)
+    }
+    0
+}
+
+fn icon_bytes(window: u64, icon: u64) -> std.bytes.Bytes {
+    let data = std.bytes.Bytes.new()
+    data.push_u64_le(976)
+    data.push_u64_le(window)
+    data.push_u32_le(1)
+    data.push_u32_le(7)
+    data.push_u64_le(0x8001)
+    data.push_u64_le(icon)
+    for c in wide("AI KaRiLaA") { data.push_u16_le(c) }
+    while data.len() < 976 { data.push_byte(0) }
+    data
+}
+
+fn menu(w: u64, login: bool, disabled: bool) -> u64 needs { Win } {
+    let m = Win.menu()
+    defer { let _ = Win.free_menu(m) }
+    let _ = Win.append(m, if login { 8 } else { 0 }, 1, wide("Auto start"))
+    let _ = Win.append(m, if disabled { 8 } else { 0 }, 2, wide("Disable Auto mode"))
+    let _ = Win.append(m, 0x800, 0, wide(""))
+    let _ = Win.append(m, 0, 3, wide("Close"))
+    let point = Point {}
+    let _ = Win.cursor(mut point)
+    let _ = Win.foreground(w)
+    Win.popup(m, 0x102, point.x, point.y, 0, w, 0).to_u64()
+}

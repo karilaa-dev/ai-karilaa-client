@@ -1,0 +1,10 @@
+Package {
+  name: "tray"
+  entry: "tray.main"
+  toolchain: "0.0.26"
+  deps: [Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }]
+  ffi: Ffi {
+    symbols: ["CreateWindowExW", "DestroyWindow", "GetWindowTextW", "SetWindowTextW", "ShowWindow", "SendMessageW", "SetWindowLongPtrW", "DefWindowProcW", "PostMessageW", "PeekMessageW", "DispatchMessageW", "TranslateMessage", "LoadImageW", "DestroyIcon", "SetForegroundWindow", "GetCursorPos", "CreatePopupMenu", "TrackPopupMenu", "AppendMenuW", "DestroyMenu", "Shell_NotifyIconW", "GetStockObject", "MessageBoxW", "ka_window_proc", "CreateMutexW", "GetLastError", "CloseHandle", "RegSetKeyValueW", "RegDeleteKeyValueW", "IsDialogMessageW", "SetFocus"]
+    windows: Link { libs: ["user32", "shell32", "gdi32", "advapi32", "kernel32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+  }
+}
