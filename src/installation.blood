@@ -80,11 +80,74 @@ fn machine_path() -> str needs { std.sys.Env } {
     join(root, "WinGet\\Links\\codex.exe")
 }
 
-fn package_path() -> str needs { std.sys.Env } {
+fn windows_codex_home() -> str needs { std.sys.Env } {
     let profile = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
-    let root = std.sys.Env.var_non_empty("CODEX_HOME") ?? join(profile, ".codex")
-    if !absolute(root, true) { return "" }
+    let root = std.sys.Env.var_non_empty("CODEX_HOME") ?? std.path.join_in(.Windows, profile, ".codex")
+    if absolute(root, true) { root } else { "" }
+}
+
+fn package_path() -> str needs { std.sys.Env } {
+    let root = windows_codex_home()
+    if root.is_empty() { return "" }
     join(root, "packages\\standalone\\current\\bin\\codex.exe")
+}
+
+// The Windows installer verifies the versioned package before creating the
+// two directory junctions. Error 76 can leave either junction unusable.
+// Never pick a different release or an installer-supplied arbitrary path.
+fn windows_release_path(root: str, version: str, architecture: str) -> str {
+    if !absolute(root, true) || !supported_codex("codex-cli $version") { return "" }
+    let target = match std.text.ascii_lower_str(architecture) {
+        "amd64" => "x86_64",
+        "arm64" => "aarch64",
+        _ => return "",
+    }
+    std.path.join_in(.Windows, root, "packages\\standalone\\releases\\$version-$target-pc-windows-msvc\\bin\\codex.exe")
+}
+
+fn unlinked_release(version: str) -> Option<str> needs { std.sys.Env, std.os.Libc } {
+    let architecture = std.sys.Env.var_non_empty("PROCESSOR_ARCHITECTURE") ?? ""
+    let path = windows_release_path(windows_codex_home(), version, architecture)
+    if path.is_empty() { return .None }
+    // Only accept a direct path. A link to another directory must not turn
+    // the recovery step into a different installation.
+    let resolved = try { std.os.physical_path(path)? } catch { _ => return .None }
+    if std.text.lower(resolved) != std.text.lower(path) { return .None }
+    .Some(move path)
+}
+
+test "Windows link recovery uses only the resolved stable package" {
+    let root = "C:\\Users\\Test User\\.codex"
+    assert windows_release_path(root, "0.180.0", "AMD64") ==
+        "C:\\Users\\Test User\\.codex\\packages\\standalone\\releases\\0.180.0-x86_64-pc-windows-msvc\\bin\\codex.exe"
+    assert windows_release_path(root, "0.181.0", "ARM64").contains("0.181.0-aarch64-pc-windows-msvc")
+    assert windows_release_path(root, "0.180.0", "unknown").is_empty()
+    assert windows_release_path(".codex", "0.180.0", "AMD64").is_empty()
+    for bad in ["", "0.176.0", "0.180.0-beta", "..\\other", "0.180.0\\bin"] {
+        assert windows_release_path(root, bad, "AMD64").is_empty()
+    }
+}
+
+@target(os: "windows")
+test "error 76 can locate a downloaded release without either junction" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = std.os.physical_path(tmp.path())?
+        let exe = windows_release_path(root, "0.180.0", "AMD64")
+        std.sys.Fs.make_dir_all(std.path.parent_in(.Windows, exe)?)?
+        std.sys.write_text(exe, "test placeholder")?
+        let fixed = std.sys.EnvMap.from([("CODEX_HOME", root), ("PROCESSOR_ARCHITECTURE", "AMD64")])?
+        provide { std.sys.Env.Fixed(move fixed), std.sys.Stdio.Capture } {
+            let state = Install { progress: true }
+            installer_line(mut state, "==> Resolved version: 0.180.0")
+            installer_line(mut state, "==> Downloading Codex CLI")
+            installer_line(mut state, "KA:link")
+            assert state.failure == 76
+            assert unlinked_release(state.version) == .Some(exe)
+            assert unlinked_release("0.181.0").is_none()
+        }
+    }
 }
 
 fn check_shell() -> bool needs { std.sys.Env, std.sys.Process } {

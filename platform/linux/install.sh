@@ -2,9 +2,16 @@
 set -euo pipefail
 umask 077
 language=${AI_KARILAA_LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}
+case "${language,,}" in ru*) language=ru ;; uk*) language=uk ;; *) language=en ;; esac
 if [[ -t 0 && $# == 0 ]]; then
-  read -r -p 'English [en] / Русский [ru] / Українська [uk] ('"${language:0:2}"'): ' choice
-  language=${choice:-$language}
+  while true; do
+    IFS= read -r -p "English [en] / Русский [ru] / Українська [uk] ($language): " choice || exit 1
+    case "${choice,,}" in
+      '') break ;;
+      en|ru|uk) language=${choice,,}; break ;;
+      *) printf '%s\n' 'en / ru / uk' >&2 ;;
+    esac
+  done
 fi
 say() {
   case "$language" in ru*) printf '%s' "$2" ;; uk*) printf '%s' "$3" ;; *) printf '%s' "$1" ;; esac
@@ -15,7 +22,6 @@ package=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 target=$HOME/.local/lib/ai-karilaa
 units=${XDG_CONFIG_HOME:-"$HOME/.config"}/systemd/user
 unit=ai-karilaa.service
-accepted() { [[ $1 =~ ^(y|Y|yes|Yes|да|так)$ ]]; }
 update=no
 automated=no
 needs_pairing=no
@@ -55,8 +61,8 @@ if [[ $update == yes ]]; then
       say 'Updating restarts the client and stops running tasks.' 'Клиент перезапустится, а текущие задачи остановятся.' 'Клієнт перезапуститься, а поточні завдання зупиняться.'
       printf '\n'
     fi
-    read -r -p "$(say 'Update to' 'Обновить до' 'Оновити до') $version? [y/N] " allow
-    accepted "$allow" || exit 0
+    source "$package/access.sh"
+    confirm "$(say 'Update to' 'Обновить до' 'Оновити до') $version?" || exit 0
   fi
 fi
 

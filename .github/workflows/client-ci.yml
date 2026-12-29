@@ -55,6 +55,10 @@ jobs:
           git diff --exit-code -- package.lock
           blood --frozen load .
           blood --frozen test panel
+      - name: Check that selecting Settings brings the window back
+        if: runner.os == 'macOS'
+        working-directory: platform
+        run: blood --frozen test status
       - name: Build the Windows installer and tray
         if: runner.os == 'Windows'
         run: |

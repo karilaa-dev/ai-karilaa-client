@@ -83,6 +83,41 @@ fn translate(tray: Tray, lang: str) needs { Cocoa } {
 @derive(Copy, Eq)
 enum Outcome { Cancel, Disconnect, Restart, Quit }
 
+// panel.open switches back to a menu-bar app after showing its window.
+// Raise that exact window once, after the policy change or on a new menu click.
+fn focus_settings(app: Obj, window: panel.Window) needs { Cocoa } {
+    let pool = Cocoa.new_obj(Cocoa.pool_class())
+    defer Cocoa.drain(pool)
+    let .Some(native) = Cocoa.native_window(window.host.host_handle()) else { return }
+    if Cocoa.minimized(native) { Cocoa.restore(native, 0) }
+    Cocoa.request_activation(app)
+    Cocoa.front(native, 0)
+    // Activation can still be pending when the menu closes.
+    if !Cocoa.active(app) { Cocoa.front_while_inactive(native) }
+}
+
+@target(os: "macos")
+test "selecting Settings again restores the same hidden window" {
+    provide { Cocoa, ui.WindowHost } {
+        let pool = Cocoa.new_obj(Cocoa.pool_class())
+        defer Cocoa.drain(pool)
+        let app = Cocoa.app(Cocoa.app_class())
+        let _ = Cocoa.policy(app, 1)
+        Cocoa.launch(app)
+        let state = panel.State {}
+        let window = panel.open(mut state)
+        defer window.close()
+        assert window.valid()
+        let .Some(native) = Cocoa.native_window(window.host.host_handle()) else { assert false; return }
+        focus_settings(app, window)
+        assert Cocoa.visible(native)
+        Cocoa.hide(native, 0)
+        assert !Cocoa.visible(native)
+        focus_settings(app, window)
+        assert Cocoa.visible(native)
+    }
+}
+
 /// Blood UI owns the native event pump while its window is open. Keep
 /// refreshing the status item from the worker, including during update checks.
 fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
@@ -90,12 +125,12 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
     needs { Cocoa, std.sys.Process, ui.WindowHost } {
     let service = Cocoa.login(Cocoa.services())
     s.login = Cocoa.login_status(service) == 1
-    Cocoa.activate(app, true)
     let window = panel.open(mut s)
     defer window.close()
     defer panel.close_warning(mut s)
     defer save("Appearance", if s.dark { "dark" } else { "light" })
     if !window.valid() { window_failed(s.lang); return .Cancel }
+    focus_settings(app, window)
     loop {
         // Keep the network lookup out of the UI thread, and cancel on close.
         let probe = try { std.sys.spawn_io(command(exe, "settings"), std.sys.SpawnOptions.piped())? } catch { _ => return .Cancel }
@@ -118,7 +153,7 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
             if selected(item.refresh) && !s.checking { break }
             Cocoa.enabled(item.access, s.full || !s.busy)
             if selected(item.close) { return .Quit }
-            if selected(item.settings) { Cocoa.activate(app, true) }
+            if selected(item.settings) { focus_settings(app, window) }
             if selected(item.login) {
                 toggle_login(service, s.lang)
                 s.login = Cocoa.login_status(service) == 1

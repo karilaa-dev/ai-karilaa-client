@@ -47,6 +47,16 @@ cat > "$package/core/ka-client" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 case $1 in
+  validate-setup)
+    [[ $# == 2 ]]
+    field=$(cat)
+    case $2 in
+      website) [[ $field == https://aitg.karilaa.dev || $field == https://example.invalid ]] || exit 44 ;;
+      folder) [[ $field == /* && $field != / && "/$field/" != */../* ]] || exit 46 ;;
+      code) [[ $field == K2.test.code ]] || exit 45 ;;
+      *) exit 1 ;;
+    esac
+    exit 0 ;;
   setup-defaults) [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" ]] || exit 42
     printf '%s\n' 'https://aitg.karilaa.dev' "$HOME/.ai-karilaa"; exit 0 ;;
   disconnect) [[ ! -e "$HOME/running" ]]; rm -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json"
@@ -117,13 +127,14 @@ if [[ ${1:-} == -m ]]; then echo "${ARCH:-x86_64}"; else /usr/bin/uname "$@"; fi
 STUB
 chmod +x "$testdir/bin/"{curl,uname}
 chmod +x "$testdir/bin/systemctl" "$package/core/ka-client"
+bash "$root/scripts/test-linux-prompts.sh" "$package"
 install_test() {
   printf '%s\n' "" "" "$1" "$2" | "$package/install.sh" > /dev/null
 }
 if install_test "" n; then echo 'Installed without consent' >&2; exit 1; fi
 [[ ! -e "$HOME/attempts" ]]
 if install_test wrong-code y 2>/dev/null; then echo 'Installed with invalid code' >&2; exit 1; fi
-[[ ! -e "$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service" ]]
+[[ ! -e "$HOME/attempts" && ! -e "$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service" ]]
 # The official standalone installer can run only after a failed check and consent.
 touch "$HOME/need-codex"
 if printf 'n\n' | "$package/install.sh" > /dev/null; then exit 1; fi
@@ -136,6 +147,9 @@ grep -Eq '^\[1/6 · [0-9]+:[0-9]{2}\] Downloading the OpenAI installer$' "$HOME/
 grep -Fxq 'HTTP 403' "$HOME/install-log"
 grep -Fxq 'Installer exit code 22' "$HOME/install-log"
 grep -Fq 'Codex error 46' "$HOME/install-log"
+# Both official sources are disclosed before consent, even when the download fails.
+grep -Fxq 'https://chatgpt.com/codex/install.sh' "$HOME/install-log"
+grep -Fxq 'https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh' "$HOME/install-log"
 if grep -Eq 'private-path|999' "$HOME/install-log"; then exit 1; fi
 rm "$HOME/codex-failure"
 touch "$HOME/broken-codex"
@@ -153,7 +167,7 @@ grep -Fxq 'Codex 0.180.0' "$HOME/install-log"
 grep -Fxq 'Codex 0.180.0 · Ready' "$HOME/install-log"
 if grep -Fq private-path "$HOME/install-log"; then exit 1; fi
 grep -Fq 'Press Enter to connect in your browser' "$HOME/install-log"
-[[ $(<"$HOME/attempts") == $'manual\nbrowser' ]]
+[[ $(<"$HOME/attempts") == browser ]]
 [[ $(wc -l < "$HOME/checks") == 2 && -e "$HOME/installed-codex" ]]
 rm "$HOME/need-codex" "$HOME/codex-updates"
 service="$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service"

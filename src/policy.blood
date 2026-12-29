@@ -14,6 +14,7 @@ struct Request {
     limit: u64 = 0,
     end: bool = false,
     stage: bool = false,
+    snapshot: Option<str> = .None,
 }
 
 fn absolute(folder: str, windows: bool) -> bool {
@@ -45,6 +46,9 @@ fn decide(req: Request, full: bool, windows: bool, mut sessions: Set<str>) -> st
         return "close"
     }
     if req.mode != "auto" && !(full && req.mode == "full") { return "deny" }
+    if req.snapshot is .Some(id) {
+        if !valid_id(id) || (req.action != "snapshot" && req.action != "stat" && req.action != "preview") { return "deny" }
+    }
     if req.action == "prepare" && req.folder.is_empty() { return "create" }
     if !absolute(req.folder, windows) { return "deny" }
     match req.action {
@@ -54,6 +58,7 @@ fn decide(req: Request, full: bool, windows: bool, mut sessions: Set<str>) -> st
             "open"
         },
         "key" => "key",
+        "snapshot" => if req.snapshot.is_some() && local_file(req.path) && req.limit > 0 { "snapshot" } else { "deny" },
         "stat" => if local_file(req.path) { "stat" } else { "deny" },
         "preview" => if local_file(req.path) { "preview" } else { "deny" },
         "upload" => if local_file(req.path) && (!req.stage || ticket_path(req)) { "upload" } else { "deny" },
