@@ -50,7 +50,12 @@ fi
 if [[ ${CANDIDATE:-false} == true || -n ${PUBLISHED_WORKER_SHA256:-} ]]; then
   code=0
   "$worker" check-update || code=$?
-  [[ $code == 10 ]] || { echo "Expected an available update, received $code"; exit 1; }
+  if [[ $code != 10 ]]; then
+    echo "Expected an available update, received $code"
+    fetch --max-time 10 --output /dev/null --write-out 'Release API status %{response_code}\n' \
+      "https://api.github.com/repos/$repo/releases/latest" || true
+    exit 1
+  fi
 fi
 # A user can start the old tray before a release goes live. Force a fresh
 # watcher here and test the web-triggered update separately in all cases.
@@ -69,16 +74,18 @@ echo "Updating signed application from $INSTALLED"
 result=0
 "$worker" update || result=$?
 echo "Updater exit $result"
-fetch "https://api.github.com/repos/$repo/releases/latest" --max-filesize 1048576 -o latest.json
-latest=$(jq -er '.tag_name | ltrimstr("v")' latest.json)
+location=$(fetch --no-location --output /dev/null --write-out '%{redirect_url}' "https://github.com/$repo/releases/latest")
+prefix="https://github.com/$repo/releases/tag/v"
+[[ $location == "$prefix"* ]]
+latest=${location#"$prefix"}
 [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$latest" != "$INSTALLED" ]]
 echo "Published version $latest"
 if [[ $result != 0 ]]; then
   echo "Checking the currently published package independently"
-  size=$(jq -er --arg name "$asset" '.assets[] | select(.name==$name) | .size' latest.json)
-  hash=$(jq -er --arg name "$asset" '.assets[] | select(.name==$name) | .digest | ltrimstr("sha256:")' latest.json)
-  [[ "$size" =~ ^[0-9]+$ && "$hash" =~ ^[a-f0-9]{64}$ ]]
-  fetch "https://github.com/$repo/releases/download/v$latest/$asset" --max-filesize "$size" -o new.dmg
+  fetch "https://github.com/$repo/releases/download/v$latest/SHA256SUMS" --max-filesize 16384 -o SHA256SUMS
+  hash=$(awk -v name="$asset" '$2 == name { print $1 }' SHA256SUMS)
+  [[ "$hash" =~ ^[a-f0-9]{64}$ ]]
+  fetch "https://github.com/$repo/releases/download/v$latest/$asset" --max-filesize 64000000 -o new.dmg
   echo "$hash  new.dmg" | shasum -a 256 -c -
   hdiutil attach -readonly -nobrowse -mountpoint "$root/volume" new.dmg
   codesign --verify --strict --deep -R="$requirement" "volume/AI KaRiLaA.app"

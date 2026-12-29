@@ -184,7 +184,7 @@ jobs:
 
           **Fixed Mac updates.** The updater now checks the signing identity correctly and replaces the app in one step. Use **Check for Updates…** in the menu bar to refresh immediately. If an installation fails, the app explains which step failed.
 
-          Windows and Mac check for updates every ten minutes. A failed check keeps the last known update available and retries after one minute.
+          Windows and Mac check for updates every ten minutes. If the GitHub API is unavailable, the app checks the public release and its checksums directly. A failed check keeps the last known update available and retries after one minute.
 
           **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
 

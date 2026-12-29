@@ -2,6 +2,7 @@ namespace karilaa
 
 const REPO: str = "karilaa-dev/ai-karilaa-client"
 struct Update { version: str, url: str, digest: str, size: u64 }
+const MAX_INSTALLER: u64 = 64000000
 
 // Keep "up to date" distinct from an unavailable or incomplete release.
 // A transient error must not erase an update that the tray already found.
@@ -14,6 +15,15 @@ fn check_code(result: UpdateCheck) -> u8 {
     if result.failed { return 12 }
     if result.candidate.is_some() { return 10 }
     0
+}
+
+fn valid_digest(digest: str) -> bool {
+    if !digest.starts_with("sha256:") || digest.len() != 71 { return false }
+    for j in 7u64..71u64 {
+        let c = digest.byte(j)
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
 }
 
 fn release(json: str, installed: str, asset: str) -> UpdateCheck {
@@ -32,11 +42,7 @@ fn release(json: str, installed: str, asset: str) -> UpdateCheck {
             if field_str(item, "name") != asset { continue }
             let size = item.get("size")?.as_u64() ?? 0
             let digest = field_str(item, "digest")
-            if size == 0 || size > 64000000 || !digest.starts_with("sha256:") || digest.len() != 71 { return UpdateCheck { failed: true } }
-            for j in 7u64..71u64 {
-                let c = digest.byte(j)
-                if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return UpdateCheck { failed: true } }
-            }
+            if size == 0 || size > MAX_INSTALLER || !valid_digest(digest) { return UpdateCheck { failed: true } }
             // Construct a fixed origin and filename. Never run a URL or a
             // command supplied by a paired website or release notes.
             let url = "https://github.com/$REPO/releases/download/$tag/$asset"
@@ -65,11 +71,76 @@ fn latest_release(repo: str) -> str needs { std.sys.Process, std.sys.Env } {
     } catch { _ => "" }
 }
 
+fn redirected_version(location: str) -> Option<str> {
+    try {
+        let version = std.text.strip_prefix(location, "https://github.com/$REPO/releases/tag/v")?
+        if !version_number(version).is_some() { return .None }
+        .Some(version.clone())
+    } catch { _ => .None }
+}
+
+fn checksum_for(manifest: str, asset: str) -> Option<str> {
+    let found = ""
+    for line in manifest.lines() {
+        if !line.ends_with("  $asset") { continue }
+        if !found.is_empty() || line.len() != 66 + asset.len() { return .None }
+        found = "sha256:${line[0..64]}"
+        if !valid_digest(found) { return .None }
+    }
+    if found.is_empty() { return .None }
+    .Some(found)
+}
+
+// Shared networks can exhaust the GitHub API quota. The public release
+// redirect identifies the stable tag without using the API. Never follow a
+// hint to a different repository or mix checksums across releases.
+fn public_release(installed: str, asset: str) -> UpdateCheck needs { std.sys.Process, std.sys.Env } {
+    try {
+        let latest = download_cmd("https://github.com/$REPO/releases/latest")
+        latest.args.push("--no-location")
+        latest.args.push("--output")
+        latest.args.push(if windows() { "NUL" } else { "/dev/null" })
+        latest.args.push("--write-out")
+        latest.args.push("%{redirect_url}")
+        latest.timeout_ns = 7000000000
+        let .Some(version) = redirected_version(std.sys.Process.run(latest)?.stdout) else { return UpdateCheck { failed: true } }
+        let .Some(current) = version_number(installed) else { return UpdateCheck { failed: true } }
+        if (version_number(version) ?? 0) <= current { return UpdateCheck {} }
+        let base = "https://github.com/$REPO/releases/download/v$version"
+        let sums = download_cmd("$base/SHA256SUMS")
+        sums.args.push("--max-filesize")
+        sums.args.push("16384")
+        sums.timeout_ns = 7000000000
+        let .Some(digest) = checksum_for(std.sys.Process.run(sums)?.stdout, asset) else { return UpdateCheck { failed: true } }
+        // The manifest has no size field. Enforce the same download cap,
+        // SHA-256 and platform signature checks as for a catalog result.
+        UpdateCheck { candidate: .Some(Update { version, url: "$base/$asset", digest, size: 0 }) }
+    } catch { _ => UpdateCheck { failed: true } }
+}
+
+test "the public release fallback requires an exact tag and an unambiguous asset digest" {
+    let target = "https://github.com/$REPO/releases/tag/v0.0.7"
+    assert (redirected_version(target) ?? "") == "0.0.7"
+    assert !redirected_version("$target-beta").is_some()
+    assert !redirected_version("$target/file").is_some()
+    assert !redirected_version(target.replace("github.com", "other.example")).is_some()
+    assert !redirected_version(target.replace(REPO, "other/repo")).is_some()
+    let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let line = "$hex  signed.dmg\n"
+    assert (checksum_for("$hex  other.exe\n$line", "signed.dmg") ?? "") == "sha256:$hex"
+    assert !checksum_for("$line$line", "signed.dmg").is_some()
+    assert !checksum_for(line, "other.dmg").is_some()
+    assert !checksum_for(line.replace("012", "0x2"), "signed.dmg").is_some()
+    assert !checksum_for("123  signed.dmg", "signed.dmg").is_some()
+}
+
 fn check_update() -> UpdateCheck needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let version = client_version()
     if version == "0.0.0" { return UpdateCheck { failed: true } }
     let asset = if windows() { "ai-karilaa-windows-x64-setup.exe" } else { "ai-karilaa-macos-arm64.dmg" }
-    release(latest_release(REPO), version, asset)
+    let catalog = latest_release(REPO)
+    if catalog.is_empty() { return public_release(version, asset) }
+    release(catalog, version, asset)
 }
 
 fn newer_codex(json: str, installed: str) -> bool {
@@ -109,13 +180,14 @@ fn verified_download(update: Update, dest: str) -> u8 needs { std.os.Libc, std.s
     try {
         let cmd = download_cmd(update.url)
         cmd.args.push("--max-filesize")
-        cmd.args.push("${update.size}")
+        let limit = if update.size == 0 { MAX_INSTALLER } else { update.size }
+        cmd.args.push("$limit")
         cmd.args.push("-o")
         cmd.args.push(dest.clone())
         let _ = std.sys.Process.run(cmd)?
         let bytes = std.bytes.Bytes.new()
         std.os.read_file(dest, mut bytes)?
-        if bytes.len() != update.size { return 14 }
+        if bytes.len() == 0 || bytes.len() > limit || (update.size != 0 && bytes.len() != update.size) { return 14 }
         let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
         if update.digest != "sha256:$hash" { return 14 }
         0
