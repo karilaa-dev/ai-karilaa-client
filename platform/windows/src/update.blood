@@ -33,11 +33,11 @@ fn failed_update(w: u64, lang: str) -> bool needs { Win } {
     false
 }
 
-fn update(w: u64, base: str, state: str, lang: str, mut worker: std.sys.IoChild, mut activity: Activity) -> bool
+fn update(w: u64, base: str, state: str, lang: str, mut worker: std.sys.IoChild, mut activity: Activity, confirmed: bool) -> bool
     needs { Win, std.sys.Process, std.sys.Clock } {
     refresh(mut activity, mut worker)
     if activity.active { return false }
-    if Win.alert(w, wide(tr(lang,
+    if !confirmed && Win.alert(w, wide(tr(lang,
         "Download and install the verified update? AI KaRiLaA will restart. Your pairing and settings will stay in place.",
         "Скачать и установить проверенное обновление? AI KaRiLaA перезапустится. Подключение и настройки сохранятся.",
         "Завантажити й установити перевірене оновлення? AI KaRiLaA перезапуститься. Підключення й налаштування збережуться.")),

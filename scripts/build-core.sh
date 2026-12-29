@@ -10,6 +10,6 @@ blood test
 blood build --release -o "$out/ka-client"
 if [[ ${TEST_INSTALLED_CODEX:-} == 1 ]]; then
   python3 -I scripts/test-codex.py "$out/ka-client"
-  python3 -I scripts/test-sessions.py "$out/ka-client"
+  bun --no-env-file scripts/test-sessions.mjs "$out/ka-client"
 fi
 if [[ "$(uname -s)" == Darwin ]]; then cp "$root/VERSION" "$out/VERSION"; fi

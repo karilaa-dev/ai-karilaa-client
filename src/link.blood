@@ -1,27 +1,25 @@
 namespace karilaa
 
 
-fn connect(home: str, cfg: Config, full: bool, tray: bool) -> bool
+fn connect(home: str, cfg: Config, full: bool, tray: bool, mut maintenance: u8) -> bool
     needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
-    let headers: Vec<(str, str)> = [("Authorization", "Bearer ${cfg.Token}"), ("X-Client-Protocol", "1")]
-    if windows() {
-        let sandbox = try { std.sys.Fs.read_text(join(home, "sandbox.txt"))?.trim() } catch { _ => "" }
-        if sandbox == "mxc" || sandbox == "elevated" { headers.push(("X-Windows-Sandbox", sandbox)) }
-        else { return false }
-    }
-    headers.push(("X-Device-Auto", "1"))
-    if full { headers.push(("X-Device-Full", "1")) }
+    let challenge = try { std.enc.base64_str(std.sys.Random.bytes(32)?.view_of(), .Standard) } catch { _ => return false }
+    let headers: Vec<(str, str)> = [("X-Client-Protocol", "2"), ("X-Device-Key", cfg.Peer.clone()),
+        ("X-Device-Nonce", challenge.clone())]
+    let caps = capabilities(home, full, tray)
+    if windows() && caps.sandbox != "mxc" && caps.sandbox != "elevated" { return false }
     let url = "ws${cfg.Origin[4..cfg.Origin.len()]}/api/device/live"
     let local = loopback(cfg.Origin)
     let dial = http.WsDialConfig { allow_private_ips: local, allow_insecure: local, connect_timeout_ms: 20000,
-        client: http.WsClientConfig { max_frame_bytes: 16777216, max_message_bytes: 16777216 } }
+        client: http.WsClientConfig { max_frame_bytes: 22369644, max_message_bytes: 22369644 } }
     let conn = try { http.WsConn.connect(url, headers, .None, dial)? } catch {
-        http.WsConnError.Protocol(.BadUpgrade { status, why: _ }) => return status == 401,
         _ => return false,
     }
+    let .Some(link) = handshake(cfg, challenge, mut conn) else { conn.abort(); return false }
+    if !send_frame(mut conn, mut link, std.json.encode(caps)) { conn.abort(); return false }
     let children = Vec.new<Executor>()
     let files = Vec.new<Upload>()
-    let revoked = serve(home, cfg, full, tray, mut conn, mut children, mut files)
+    let revoked = serve(home, cfg, caps, tray, mut maintenance, mut link, mut conn, mut children, mut files)
     conn.abort()
     for executor in move children { executor.child.abort() }
     for file in move files { let _ = finish_upload(move file, false) }
@@ -68,7 +66,7 @@ fn apply(home: str, cfg: Config, secret: [u8; 32], req: Request, action: str, mu
 
 // A Codex child can exit or reject an operation independently of other chats.
 // Retire only that pipe, then let the server report the scoped error.
-fn fail_child(id: str, error: str, mut sessions: Set<str>, mut children: Vec<Executor>, mut conn: http.WsConn) -> bool
+fn fail_child(id: str, error: str, mut link: Channel, mut sessions: Set<str>, mut children: Vec<Executor>, mut conn: http.WsConn) -> bool
     needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let _ = sessions.remove(id)
     for i in 0u64..children.len() {
@@ -77,11 +75,8 @@ fn fail_child(id: str, error: str, mut sessions: Set<str>, mut children: Vec<Exe
         child.child.abort()
         break
     }
-    try {
-        let reply = std.json.encode(SessionFailure { id: id.clone(), executorError: error.clone() })
-        conn.send_text(reply, http.read_deadline(std.sys.Clock.now(), 15000))?
-        true
-    } catch { _ => false }
+    let reply = std.json.encode(SessionFailure { id: id.clone(), executorError: error.clone() })
+    send_frame(mut conn, mut link, reply)
 }
 
 @derive(std.Json)
@@ -95,7 +90,7 @@ fn signal_activity(busy: bool) needs { std.sys.Stdio } {
 
 // One loop owns every pipe and WebSocket. Wait for server heartbeats while
 // idle and interleave bounded pipe reads with messages during live turns.
-fn serve(home: str, cfg: Config, full: bool, tray: bool, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
+fn serve(home: str, cfg: Config, caps: Capabilities, tray: bool, mut maintenance: u8, mut link: Channel, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
     needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
     let .Some(secret) = random_secret() else { return false }
     defer std.mem.volatile_zero(mut secret)
@@ -107,9 +102,9 @@ fn serve(home: str, cfg: Config, full: bool, tray: bool, mut conn: http.WsConn, 
     loop {
         let i = 0u64
         while i < children.len() {
-            if output(mut children[i], mut conn) { i += 1; continue }
+            if output(mut children[i], mut conn, mut link) { i += 1; continue }
             let id = children[i].id.clone()
-            if !fail_child(id, "closed", mut sessions, mut children, mut conn) { return false }
+            if !fail_child(id, "closed", mut link, mut sessions, mut children, mut conn) { return false }
         }
         let now = std.sys.Clock.now()
         let active = !children.is_empty() || !files.is_empty() || now < file_until
@@ -127,19 +122,36 @@ fn serve(home: str, cfg: Config, full: bool, tray: bool, mut conn: http.WsConn, 
         let .Some(ev) = move event else { return false }
         last = std.sys.Clock.now()
         match move ev {
-            .Closed(.Clean(.Status { code, reason: _ })) => return code == 4001,
             .Closed(_) => { std.sys.Stdio.eprintln("Connection closed"); return false },
             .Message(.Binary(_)) => return false,
-            .Message(.Text(raw)) => {
+            .Message(.Text(frame)) => {
+                let .Some(raw) = open_frame(mut link.inbound, frame) else { return false }
                 let req = try { std.json.decode<Request>(raw)? } catch { _ => { std.sys.Stdio.eprintln("Malformed request"); return false } }
+                if req.action == "revoke" { return true }
                 if !valid_id(req.id) || (!req.session.is_empty() && !valid_id(req.session)) { std.sys.Stdio.eprintln("Invalid request identifier"); return false }
                 if req.action == "packet" {
                     let error = input(mut children, req.id, raw)
-                    if !error.is_empty() && !fail_child(req.id, error, mut sessions, mut children, mut conn) { return false }
+                    if !error.is_empty() && !fail_child(req.id, error, mut link, mut sessions, mut children, mut conn) { return false }
                     continue
                 }
-                let action = decide(req, full, windows(), mut sessions)
-                if tray && (action == "preview" || action == "upload" || action == "write") {
+                if req.action == "refresh" {
+                    if !send_frame(mut conn, mut link, std.json.encode(caps)) { return false }
+                    if !send_frame(mut conn, mut link, std.json.encode(Reply { id: req.id.clone(), ok: true })) { return false }
+                    continue
+                }
+                if req.action == "update-client" || req.action == "update-codex" {
+                    let client = req.action == "update-client"
+                    let allowed = if client { caps.clientUpdate } else { caps.codexUpdate }
+                    let ok = allowed && !active && (tray || linux_update(client))
+                    if !send_frame(mut conn, mut link, std.json.encode(Reply { id: req.id.clone(), ok })) { return false }
+                    if ok && tray {
+                        maintenance = if client { 44 } else { 45 }
+                        return false
+                    }
+                    continue
+                }
+                let action = decide(req, caps.full, windows(), mut sessions)
+                if action == "preview" || action == "upload" || action == "write" {
                     file_until = http.read_deadline(std.sys.Clock.now(), 1500)
                 }
                 let reply = Reply { id: req.id.clone() }
@@ -148,8 +160,7 @@ fn serve(home: str, cfg: Config, full: bool, tray: bool, mut conn: http.WsConn, 
                 if action == "close" { continue }
                 if !ok && action == "open" { let _ = sessions.remove(req.session) }
                 reply.ok = ok
-                try { conn.send_text(std.json.encode(reply), http.read_deadline(std.sys.Clock.now(), 15000))? }
-                catch { _ => { std.sys.Stdio.eprintln("Could not send reply"); return false } }
+                if !send_frame(mut conn, mut link, std.json.encode(reply)) { return false }
             },
             _ => (),
         }

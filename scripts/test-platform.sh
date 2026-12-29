@@ -13,7 +13,19 @@ package="$testdir/AI KaRiLaA"
 mkdir -p "$HOME" "$testdir/bin" "$package/core"
 cp "$root/install.sh" "$package/update.sh"
 echo 0.0.2 > "$package/VERSION"
-cp "$root/platform/linux/"{install.sh,ai-karilaa.service,access.sh} "$package/"
+cp "$root/platform/linux/"{install.sh,ai-karilaa.service} "$package/"
+# Test the launchers in an isolated prefix, never call real sudo.
+mkdir -p "$testdir/shared"
+sed "s|/usr/local/bin/ai-karilaa|$testdir/shared/ai-karilaa|g" "$root/platform/linux/ai-karilaa" > "$package/access.sh"
+cat > "$testdir/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+echo "sudo $*" >> "$HOME/elevation"
+[[ ! -f "$HOME/deny-elevation" ]]
+[[ $# == 9 && $* == "-- /usr/bin/install -D -T -m 0755 -- /dev/stdin $XDG_RUNTIME_DIR/shared/ai-karilaa" ]]
+exec "${@:2}"
+STUB
+chmod +x "$testdir/bin/sudo" "$package/access.sh"
 cat > "$testdir/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -25,6 +37,7 @@ case "$2" in
   enable) touch "$HOME/enabled" "$HOME/running" ;;
   disable) rm -f "$HOME/enabled" ;;
   stop) rm -f "$HOME/running" ;;
+  try-restart) [[ ! -e "$HOME/running" ]] || touch "$HOME/restarted" ;;
   start|restart)
     if [[ -e "$HOME/fail-once" ]]; then rm "$HOME/fail-once"; exit 1; fi
     touch "$HOME/running" ;;
@@ -33,6 +46,11 @@ STUB
 cat > "$package/core/ka-client" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+case $1 in
+  status) [[ ! -e "$HOME/status-failure" ]] || exit 1; [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" && ! -e "$HOME/legacy" ]] || exit 42; exit 0 ;;
+  codex-version) echo '0.180.0'; exit 0 ;;
+  install-codex) echo updated >> "$HOME/codex-updates"; exit 0 ;;
+esac
 if [[ $1 == check ]]; then
   echo check >> "$HOME/checks"
   if [[ -e "$HOME/need-codex" ]]; then
@@ -99,13 +117,35 @@ service="$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service"
 cmp "$package/ai-karilaa.service" "$service"
 [[ -x "$HOME/.local/lib/ai-karilaa/core/ka-client" ]]
 grep -Fxq -- '--user enable --now ai-karilaa.service' "$HOME/calls"
+cli="$HOME/.local/bin/ai-karilaa"
+[[ -x "$cli" && ! -e "$HOME/elevation" ]]
+# Verify user-only registration and full command parsing from outside the install tree.
+export PATH="$HOME/.local/bin:$PATH"
+[[ $(command -v ai-karilaa) == "$cli" ]]
+[[ $(ai-karilaa --version) == "AI KaRiLaA 0.0.2" && $(ai-karilaa codex version) == '0.180.0' ]]
+status=$(ai-karilaa status)
+[[ $status == *Paired* && $status == *Running* && $status == *'Full access disabled'* && $status == *'Codex 0.180.0'* ]]
+ai-karilaa stop
+[[ ! -f "$HOME/running" ]]
+if ai-karilaa apply-update codex </dev/null; then exit 1; fi
+ai-karilaa start
+[[ -f "$HOME/running" ]]
+if ai-karilaa apply-update access >/dev/null 2>&1; then exit 1; fi
+if ai-karilaa apply-update codex https://invalid.example >/dev/null 2>&1; then exit 1; fi
+printf 'n\n' | ai-karilaa codex update >/dev/null
+[[ ! -f "$HOME/codex-updates" ]]
+printf 'y\n' | ai-karilaa codex update >/dev/null
+[[ -f "$HOME/restarted" ]]
+ai-karilaa apply-update codex </dev/null >/dev/null
+[[ $(wc -l < "$HOME/codex-updates") == 2 ]]
+
 if command -v systemd-analyze >/dev/null; then
   systemd-analyze --user verify "$service"
 fi
 access="$HOME/.local/lib/ai-karilaa/access.sh"
 flags="${access%/*}/access.env"
 [[ -x "$access" && ! -s "$flags" ]]
-printf 'y\n' | AI_KARILAA_LANGUAGE=uk "$access" >/dev/null
+printf 'y\n' | AI_KARILAA_LANGUAGE=uk ai-karilaa access >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=--enable-full-access' "$flags"
 printf 'y\n' | AI_KARILAA_LANGUAGE=ru "$access" >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=' "$flags"
@@ -142,13 +182,13 @@ LATEST=0.0.1 "$updater" | grep -q 'No newer release'
 if LATEST=0.0.3-beta "$updater" >/dev/null 2>&1; then exit 1; fi
 if ARCH=mips "$updater" >/dev/null 2>&1; then exit 1; fi
 make_release 0.0.10
-"$updater" --check | grep -Fq '0.0.10'
+ai-karilaa update --check | grep -Fq '0.0.10'
 echo corrupt >> "$HOME/assets/ai-karilaa-linux-x86_64.tar.gz"
-if printf 'y\n' | "$updater" >/dev/null 2>&1; then echo "Accepted invalid checksum" >&2; exit 1; fi
+if ai-karilaa apply-update client </dev/null >/dev/null 2>&1; then echo "Accepted invalid checksum" >&2; exit 1; fi
 check_state 0.0.2
-[[ ! -s "$HOME/calls" && -f "$HOME/running" ]]
+[[ $(<"$HOME/calls") == "--user is-active --quiet ai-karilaa.service" && -f "$HOME/running" ]]
 make_release 0.0.10
-printf 'n\n' | "$updater" > /dev/null
+printf 'n\n' | ai-karilaa update > /dev/null
 check_state 0.0.2
 cp "$target/core/ka-client" "$testdir/previous-client"
 cp "$service" "$testdir/previous-service"
@@ -158,7 +198,12 @@ if printf 'y\n' | "$updater" >/dev/null 2>&1; then echo "Missed service failure"
 cmp "$testdir/previous-client" "$target/core/ka-client"
 cmp "$testdir/previous-service" "$service"
 check_state 0.0.2
-printf 'y\n' | "$updater" > /dev/null
+touch "$HOME/need-codex" "$HOME/broken-codex"
+if ai-karilaa apply-update client </dev/null > /dev/null; then exit 1; fi
+rm "$HOME/need-codex" "$HOME/broken-codex"
+check_state 0.0.2
+ai-karilaa apply-update client </dev/null > /dev/null
+[[ ! -e "$HOME/elevation" ]]
 cmp "$target/core/ka-client" "$package/core/ka-client"
 cmp "$service" "$package/ai-karilaa.service"
 check_state 0.0.10
@@ -176,12 +221,53 @@ printf 'y\n' | ARCH=aarch64 bash "$root/install.sh" > /dev/null
 [[ $(<"$target/VERSION") == 0.1.0 && -x $updater && ! -s "$flags" && ! -e "$target/core/codex" ]]
 cmp "$pairing" "$testdir/original-pairing"
 
+# Legacy credentials cannot be used with signed connections. Never strand a
+# working installation via remote update, or carry Full access to a new pairing.
+touch "$HOME/status-failure" "$HOME/running"
+make_release 0.2.0
+if printf 'y\n' | ai-karilaa update >/dev/null; then exit 1; fi
+[[ -f "$HOME/running" && $(ai-karilaa version) == 'AI KaRiLaA 0.1.0' ]]
+rm "$HOME/status-failure"
+touch "$HOME/legacy"
+if ai-karilaa apply-update client </dev/null >/dev/null; then exit 1; fi
+[[ -f "$HOME/running" && $(ai-karilaa version) == 'AI KaRiLaA 0.1.0' ]]
+printf 'y\n' | ai-karilaa update > "$HOME/pairing-instructions"
+grep -Fq 'ai-karilaa pair' "$HOME/pairing-instructions"
+[[ ! -f "$HOME/running" && ! -s "$flags" ]]
+rm "$HOME/legacy"
+printf 'AI_KARILAA_OPTIONS=--enable-full-access\n' > "$flags"
+printf '\n\nfake-code\ny\n' | ai-karilaa pair > /dev/null
+[[ -f "$HOME/running" && ! -s "$flags" && $(wc -l < "$HOME/pairings") == 2 ]]
+
+# Registration must never overwrite existing system or user commands.
+rm "$cli"
+printf 'custom\n' > "$cli"
+printf 'custom\n' > "$testdir/shared/ai-karilaa"
+"$target/ai-karilaa" register > /dev/null 2>&1
+[[ $(<"$cli") == custom && $(<"$testdir/shared/ai-karilaa") == custom ]]
+rm "$cli" "$testdir/shared/ai-karilaa"
+
 # Smoke-test the documented curl | bash method with a real pseudo-terminal.
 rm -rf -- "$target" "$XDG_CONFIG_HOME"
 if LATEST=0.0.1 bash "$root/install.sh" > /dev/null 2>&1; then exit 1; fi
 if command -v script >/dev/null; then
+  make_release 0.3.0 aarch64
   export BOOTSTRAP="$root/install.sh" ARCH=arm64
-  printf 'en\n\n\nfake-code\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > /dev/null
-  [[ -x $updater && -f "$HOME/running" && $(<"$target/VERSION") == 0.1.0 ]]
+  touch "$HOME/deny-elevation"
+  printf 'en\n\n\nfake-code\ny\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > /dev/null
+  [[ -x $updater && -f "$HOME/running" && $(<"$target/VERSION") == 0.3.0 ]]
+  [[ -x "$cli" && ! -e "$testdir/shared/ai-karilaa" && -f "$HOME/elevation" ]]
+  rm "$HOME/deny-elevation" "$cli"
+  export PATH="$testdir/shared:$PATH"
+  printf 'y\n' | script -qec '"$HOME/.local/lib/ai-karilaa/ai-karilaa" register' /dev/null > /dev/null
+  [[ -x "$testdir/shared/ai-karilaa" && ! -e "$cli" && $(wc -l < "$HOME/elevation") == 2 ]]
+  hash -r
+  [[ $(ai-karilaa version) == 'AI KaRiLaA 0.3.0' ]]
+  other="$testdir/another user"
+  if HOME="$other" ai-karilaa status 2>/dev/null; then exit 1; fi
+  mkdir -p "$other/.local/lib/ai-karilaa"
+  cp "$target/ai-karilaa" "$other/.local/lib/ai-karilaa"
+  echo 2.0.0 > "$other/.local/lib/ai-karilaa/VERSION"
+  [[ $(HOME="$other" ai-karilaa version) == 'AI KaRiLaA 2.0.0' ]]
 fi
-echo 'Offline Linux installation, consent, upgrade and rollback checks passed.'
+echo 'Offline Linux installation, CLI, consent, pairing, upgrade and rollback checks passed.'

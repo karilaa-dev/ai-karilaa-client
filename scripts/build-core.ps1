@@ -16,8 +16,8 @@ try {
     if ($env:TEST_INSTALLED_CODEX -eq '1') {
         python -I scripts/test-codex.py "$out\ka-client.exe"
         if ($LASTEXITCODE) { throw 'Installed Codex probe failed' }
-        python -I scripts/test-sessions.py "$out\ka-client.exe"
-        if ($LASTEXITCODE) { throw 'Session isolation probe failed' }
+        bun --no-env-file scripts/test-sessions.mjs "$out\ka-client.exe"
+        if ($LASTEXITCODE) { throw 'Authenticated session probe failed' }
     }
     Copy-Item "$root\VERSION" "$out\VERSION"
 } finally {

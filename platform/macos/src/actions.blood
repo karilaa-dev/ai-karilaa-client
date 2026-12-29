@@ -40,7 +40,7 @@ fn activity(button: Obj, busy: bool, lang: str) needs { Cocoa } {
     Cocoa.tooltip(button, ns(label))
 }
 
-fn update_app(app: Obj, exe: str, resources: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
+fn update_app(app: Obj, exe: str, resources: str, lang: str, confirmed: bool) -> bool needs { Cocoa, std.sys.Process } {
     Cocoa.activate(app, true)
     let alert = Cocoa.new_obj(Cocoa.alerts())
     defer Cocoa.release(alert)
@@ -51,7 +51,7 @@ fn update_app(app: Obj, exe: str, resources: str, lang: str) -> bool needs { Coc
         "Завантажити підписану версію з GitHub, перевірити її та перезапустити програму. Налаштування й підключення збережуться.")))
     let _ = Cocoa.button(alert, ns(tr(lang, "Update", "Обновить", "Оновити")))
     let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
-    if Cocoa.modal(alert) != 1000 { return false }
+    if !confirmed && Cocoa.modal(alert) != 1000 { return false }
     if !progress(app, exe, "update", tr(lang, "Updating…", "Обновление…", "Оновлення…")) {
         notify(tr(lang, "Couldn’t verify or install the update. Make sure the signed app is in a writable Applications folder.",
             "Не удалось проверить или установить обновление. Убедитесь, что подписанное приложение находится в доступной для записи папке «Программы».",

@@ -16,19 +16,20 @@ install_release() (
     aarch64|arm64) arch=aarch64 ;;
     *) fail 'Requires x86_64 or ARM64.' 'Нужен x86_64 или ARM64.' 'Потрібен x86_64 або ARM64.' ;;
   esac
-  [[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || { echo "Usage: $0 [--check]" >&2; exit 1; }
+  [[ $# == 0 || ( $# == 1 && ( $1 == --check || $1 == --apply ) ) ]] || { echo "Usage: $0 [--check]" >&2; exit 1; }
   target=$HOME/.local/lib/ai-karilaa
   action=()
   version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
   installed=
   if [[ -x "$target/core/ka-client" ]]; then
     action=(--update)
+    if [[ ${1:-} == --apply ]]; then action=(--apply); fi
     # v0.0.1 predates the version file. Its pairing is compatible with updates.
     installed=0.0.1
     if [[ -f "$target/VERSION" ]]; then installed=$(<"$target/VERSION"); fi
     [[ $installed =~ $version_pattern ]] ||
       fail 'Invalid installed version.' 'Неверная версия клиента.' 'Хибна версія клієнта.'
-  elif [[ ${0##*/} == update.sh ]]; then
+  elif [[ ${0##*/} == update.sh || ${1:-} == --apply ]]; then
     fail 'Install AI KaRiLaA first.' 'Сначала установите AI KaRiLaA.' 'Спершу встановіть AI KaRiLaA.'
   fi
 

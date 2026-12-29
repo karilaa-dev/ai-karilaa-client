@@ -31,3 +31,25 @@ test "only stable Codex versions with a supported execution protocol qualify" {
     assert !supported_codex("codex-cli 0.179.0-alpha")
     assert !supported_codex("codex-cli 1.0.7/abc")
 }
+
+fn codex_version(home: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(exe) = installed_codex(home) else { return "" }
+    try {
+        let cmd = executor_command(exe, home)
+        cmd.args = ["--version"]
+        cmd.timeout_ns = 5000000000
+        let words = std.sys.Process.run(cmd)?.stdout.trim().split(" ")
+        if words.len() != 2 || words[0] != "codex-cli" || !version_number(words[1]).is_some() { return "" }
+        words[1].clone()
+    } catch { _ => "" }
+}
+
+fn client_version() -> str needs { std.os.Libc, std.sys.Fs } {
+    try {
+        let dir = std.path.parent_in(std.path.host_flavor(), std.os.self_path()?)?
+        let base = if platform() == "linux" { std.path.parent_in(.Posix, dir)? } else { dir.clone() }
+        let version = std.sys.Fs.read_text(join(base, "VERSION"))?.trim()
+        if version_number(version).is_some() { return version.clone() }
+        "0.0.0"
+    } catch { _ => "0.0.0" }
+}

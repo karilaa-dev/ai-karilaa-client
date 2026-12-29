@@ -1,11 +1,13 @@
 namespace karilaa
 
 @derive(std.Json)
-struct Config { Origin: str, Token: str, Folder: str }
+struct Config { Origin: str, Key: str, Server: str, Peer: str, Folder: str }
 @derive(std.Json)
 struct Enrollment { name: str, platform: str, defaultFolder: str, code: str }
 @derive(std.Json)
-struct Paired { token: str }
+struct Paired { payload: str }
+@derive(std.Json)
+struct PairRequest { peer: str, payload: str }
 
 fn windows() -> bool { std.os.target() is .Windows }
 fn platform() -> str {
@@ -45,7 +47,7 @@ fn valid_origin(origin: str) -> bool {
 fn read_config(home: str) -> Option<Config> needs { std.sys.Fs } {
     try {
         let cfg = std.json.decode<Config>(std.sys.Fs.read_text(join(home, "connection.json"))?)?
-        if !valid_origin(cfg.Origin) || cfg.Token.len() != 43 || !absolute(cfg.Folder, windows()) { return .None }
+        if !valid_origin(cfg.Origin) || !decode_key(cfg.Key).is_some() || !decode_key(cfg.Server).is_some() || !decode_key(cfg.Peer).is_some() || !absolute(cfg.Folder, windows()) { return .None }
         .Some(move cfg)
     } catch { _ => .None }
 }
@@ -62,27 +64,37 @@ fn save_private(home: str, name: str, data: str) -> bool needs { std.os.Libc } {
 }
 
 fn enroll(home: str, site: str, name: str, folder: str, code: str) -> bool
-    needs { std.sys.Fs, std.os.Libc, http.Client } {
-    if !valid_origin(site) || !absolute(folder, windows()) || code.len() != 20 || name.is_empty() { return false }
+    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
+    if !valid_origin(site) || !absolute(folder, windows()) || code.len() != 80 || name.is_empty() { return false }
+    let parts = code.split(".")
+    if parts.len() != 3 || parts[0] != "K2" || parts[1].len() != 32 { return false }
+    let .Some(server) = decode_key(parts[2]) else { return false }
+    let .Some(secret) = random_secret() else { return false }
+    defer std.mem.volatile_zero(mut secret)
+    let peer = std.enc.base64_str(std.crypto.x25519_public(secret), .Standard)
     try {
+        let key = std.crypto.x25519_shared(secret, server)?
+        defer std.mem.volatile_zero(mut key)
+        let .Some(link) = channel(key, "pair/${parts[2]}/$peer") else { return false }
         std.sys.Fs.make_dir_all(home)?
         std.sys.Fs.make_dir_all(folder)?
         let path = std.os.physical_path(folder)?
         if !absolute(path, windows()) { return false }
         let dir = std.os.DirFd.open_dir_nofollow(path)?
         dir.close_quiet()
-        let body = std.json.encode(Enrollment { name: name.clone(), platform: platform(), defaultFolder: path.clone(), code: code.clone() })
+        let body = std.json.encode(Enrollment { name: name.clone(), platform: platform(), defaultFolder: path.clone(), code: parts[1].clone() })
+        let .Some(payload) = seal_frame(mut link.outbound, body) else { return false }
         let req = http.ClientRequest.post("$site/api/device/pair")
-            .with_json_body(body)
+            .with_json_body(std.json.encode(PairRequest { peer: peer.clone(), payload }))
             .with_timeout(http.ClientTimeout { total_ms: 25000 })
             .with_max_response_bytes(4096)
-            .with_header("X-Client-Protocol", "1")?
+            .with_header("X-Client-Protocol", "2")?
             .with_header("X-Chat-Request", "1")?
         let response = http.Client.execute(req)?
         if response.status != 200 { return false }
         let reply = response.json<Paired>()?
-        if reply.token.len() != 43 { return false }
-        save_private(home, "connection.json", std.json.encode(Config { Origin: site.clone(), Token: reply.token, Folder: path }))
+        if (open_frame(mut link.inbound, reply.payload) ?? "") != "paired" { return false }
+        save_private(home, "connection.json", std.json.encode(Config { Origin: site.clone(), Key: std.enc.base64_str(key, .Standard), Server: parts[2].clone(), Peer: peer.clone(), Folder: path }))
     } catch { _ => false }
 }
 
@@ -120,6 +132,12 @@ pub fn main() -> u8 {
             if !install_codex(home) || !save_private(home, "codex.path", standalone_path()) { return 43 }
             return 0
         }
+        if args.len() == 1 && args[0] == "codex-version" {
+            let version = codex_version(home)
+            if version.is_empty() { return 43 }
+            try { std.sys.Stdio.write_out("$version\n")? } catch { _ => return 1 }
+            return 0
+        }
         let .Some(exe) = check_codex(home) else {
             std.sys.Stdio.eprintln("Install or update OpenAI Codex CLI (exec-server required). Windows also requires PowerShell.")
             return 43
@@ -144,9 +162,12 @@ pub fn main() -> u8 {
         if args.len() == 2 && args[1] != "--enable-full-access" { return 1 }
         let delay: i64 = 1
         loop {
-            if connect(home, cfg, args.len() == 2, args[0] == "tray") {
+            let maintenance = 0u8
+            let revoked = connect(home, cfg, args.len() == 2, args[0] == "tray", mut maintenance)
+            if maintenance != 0 { return maintenance }
+            if revoked {
                 // Forget the revoked token so the next launch offers setup again.
-                if read_config(home) is .Some(current) && current.Token == cfg.Token {
+                if read_config(home) is .Some(current) && current.Peer == cfg.Peer {
                     std.os.unlink_quiet(join(home, "connection.json"))
                 }
                 return 42

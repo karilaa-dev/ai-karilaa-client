@@ -1,0 +1,189 @@
+#!/bin/bash -p
+# Thin user-service wrapper. The Blood worker owns pairing, Codex and the connection.
+set -euo pipefail
+umask 077
+(( EUID != 0 )) || { echo 'Run ai-karilaa as your regular user.' >&2; exit 1; }
+cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
+unit=ai-karilaa.service
+language=${AI_KARILAA_LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}
+say() {
+  case "$language" in ru*) printf '%s' "$2" ;; uk*) printf '%s' "$3" ;; *) printf '%s' "$1" ;; esac
+}
+fail() { say "$@" >&2; printf '\n' >&2; exit 1; }
+accepted() { [[ $1 =~ ^(y|Y|yes|Yes|да|так)$ ]]; }
+usage() {
+  cat <<'HELP'
+ai-karilaa status | version | start | stop | restart
+ai-karilaa pair
+ai-karilaa access
+ai-karilaa update [--check]
+ai-karilaa codex version | codex update
+ai-karilaa register
+HELP
+}
+
+# A shared launcher always resolves the calling user's installation. No user
+# home, downloaded file, account or website is embedded in the privileged copy.
+launcher() {
+  cat <<'LAUNCHER'
+#!/bin/bash -p
+(( EUID != 0 )) || { echo 'Run ai-karilaa as your regular user.' >&2; exit 1; }
+client=$HOME/.local/lib/ai-karilaa/ai-karilaa
+[[ -x "$client" ]] || { echo 'Install AI KaRiLaA for this user first.' >&2; exit 1; }
+exec "$client" "$@"
+LAUNCHER
+}
+
+register_command() {
+  local shared=/usr/local/bin/ai-karilaa personal=$HOME/.local/bin/ai-karilaa allow=n
+  if [[ ! -e "$shared" && ! -L "$shared" && -t 0 ]] && command -v sudo >/dev/null; then
+    read -r -p "$(say 'Register ai-karilaa for all users with sudo?' 'Зарегистрировать ai-karilaa для всех пользователей через sudo?' 'Зареєструвати ai-karilaa для всіх користувачів через sudo?') [y/N] " allow || allow=n
+    if accepted "$allow"; then
+      # sudo only copies fixed text from stdin. All setup, updates and service
+      # management stay under the unprivileged user's account.
+      launcher | sudo -- /usr/bin/install -D -T -m 0755 -- /dev/stdin "$shared" || :
+    fi
+  fi
+  if [[ -x "$shared" && ! -L "$shared" ]] && launcher | cmp -s - "$shared"; then
+    printf '%s\n' "$shared"
+    if [[ $(type -P ai-karilaa || :) == "$shared" ]]; then return; fi
+  fi
+  if [[ ! -e "$personal" && ! -L "$personal" ]]; then
+    mkdir -p -- "$HOME/.local/bin"
+    ln -sT -- "$PWD/ai-karilaa" "$personal"
+  fi
+  if [[ "$personal" -ef "$PWD/ai-karilaa" ]]; then
+    printf '%s\n' "$personal"
+    if [[ $(type -P ai-karilaa || :) != "$personal" ]]; then
+      printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"'
+    fi
+  else
+    printf 'Existing command left unchanged. Use %q\n' "$PWD/ai-karilaa" >&2
+  fi
+}
+
+lock_installation() {
+  exec 9>.install.lock
+  flock -n 9 || fail 'Another installer is running.' 'Установка уже идёт.' 'Установлення вже триває.'
+}
+
+full_enabled() {
+  [[ -f access.env ]] && grep -Fxq 'AI_KARILAA_OPTIONS=--enable-full-access' access.env
+}
+
+pair() {
+  local server code folder name allow
+  say 'Open Settings → Computers on your website. Use your own code only. While active, this client lets the site and potentially its owner read files and run commands on this computer. Auto uses the Codex sandbox. Full access is off by default.' \
+      'Откройте «Настройки → Компьютеры» на сайте. Используйте только свой код. Пока клиент работает, сайт и, возможно, его владелец смогут читать файлы и выполнять команды на компьютере. «Авто» использует песочницу Codex. Полный доступ по умолчанию выключен.' \
+      'Відкрийте «Налаштування → Комп’ютери» на сайті. Використовуйте тільки власний код. Поки клієнт працює, сайт і, можливо, його власник зможуть читати файли й виконувати команди на комп’ютері. «Авто» використовує пісочницю Codex. Повний доступ типово вимкнено.'
+  printf '\n'
+  read -r -p "$(say 'Website' 'Сайт' 'Сайт') [https://aitg.karilaa.dev]: " server
+  server=${server:-https://aitg.karilaa.dev}
+  read -r -p "$(say 'Default folder' 'Папка по умолчанию' 'Типова папка') [$HOME/.ai-karilaa]: " folder
+  folder=${folder:-"$HOME/.ai-karilaa"}
+  name=$(uname -n)
+  [[ "$folder" == /* && "$folder" != / ]] || fail 'Use an absolute folder path.' 'Укажите абсолютный путь к папке.' 'Укажіть абсолютний шлях до папки.'
+  read -r -s -p "$(say 'One-time code' 'Одноразовый код' 'Одноразовий код'): " code
+  printf '\n'
+  if systemctl --user is-active --quiet "$unit"; then
+    say 'The running client and its tasks will stop.' 'Клиент и его задачи будут остановлены.' 'Клієнт і його завдання буде зупинено.'
+    printf '\n'
+  fi
+  read -r -p "$(say 'Connect and run at login?' 'Подключить и запускать при входе?' 'Підключити й запускати під час входу?') [y/N] " allow
+  accepted "$allow" || exit 1
+  mkdir -p -- "$folder"
+  folder=$(cd -- "$folder" && pwd -P)
+  [[ -w "$folder" && -x "$folder" ]] || fail 'Folder needs write access.' 'Нужна запись в папку.' 'Потрібен запис до папки.'
+  if ! printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup); then
+    fail 'Check your website, folder and pairing code.' 'Проверьте адрес сайта, папку и код.' 'Перевірте адресу сайту, папку й код.'
+  fi
+  unset code
+  install -m 600 /dev/null access.env
+}
+
+toggle_access() {
+  option=
+  if full_enabled; then
+    say 'Turn off Full access and restart the client?' 'Отключить полный доступ и перезапустить клиент?' 'Вимкнути повний доступ і перезапустити клієнт?'
+  else
+    say 'Full access lets the website and potentially its owner run commands, use the network and change any file your account can edit, without asking again.' \
+        'С полным доступом сайт и, возможно, его владелец смогут без подтверждения выполнять команды, использовать сеть и изменять любые доступные вам файлы.' \
+        'З повним доступом сайт і, можливо, його власник зможуть без підтвердження виконувати команди, використовувати мережу й змінювати будь-які доступні вам файли.'
+    for seconds in 5 4 3 2 1; do printf ' %s' "$seconds"; sleep 1; done
+    printf '\n'
+    say 'Enable Full access and restart the client?' 'Включить полный доступ и перезапустить клиент?' 'Увімкнути повний доступ і перезапустити клієнт?'
+    option=--enable-full-access
+  fi
+  read -r -p ' [y/N] ' answer
+  [[ "$answer" =~ ^(y|Y|yes|Yes|да|так)$ ]] || exit 0
+  file=$(mktemp ./access.XXXXXXXX)
+  trap 'rm -f -- "$file"' EXIT
+  printf 'AI_KARILAA_OPTIONS=%s\n' "$option" > "$file"
+  mv -- "$file" access.env
+  systemctl --user restart ai-karilaa.service
+}
+
+update_codex() {
+  lock_installation
+  local allow
+  if [[ $1 == local ]]; then
+    say 'Install or update Codex using OpenAI’s installer and restart the running client?' \
+      'Установить или обновить Codex установщиком OpenAI и перезапустить работающий клиент?' \
+      'Встановити чи оновити Codex інсталятором OpenAI й перезапустити активний клієнт?'
+    printf '\nhttps://chatgpt.com/codex/install.sh\n'
+    read -r -p ' [y/N] ' allow
+    accepted "$allow" || return 0
+  fi
+  ./core/ka-client install-codex && ./core/ka-client check ||
+    fail 'Could not update Codex.' 'Не удалось обновить Codex.' 'Не вдалося оновити Codex.'
+  ./core/ka-client codex-version
+  systemctl --user try-restart "$unit"
+}
+
+# v0.0.2 extracts only access.sh, update.sh and the original installer files.
+# Keep its access shortcut when invoked without a subcommand.
+if [[ ${0##*/} == access.sh && $# == 0 ]]; then set -- access; fi
+if [[ $# == 0 ]]; then set -- help; fi
+if [[ $# == 1 ]]; then
+  case "$1" in
+    help|--help|-h) usage ;;
+    version|--version|-v) printf 'AI KaRiLaA %s\n' "$(<VERSION)" ;;
+    status)
+      printf 'AI KaRiLaA %s\n' "$(<VERSION)"
+      if ./core/ka-client status; then echo 'Paired'; else echo 'Pair with ai-karilaa pair'; fi
+      if systemctl --user is-active --quiet "$unit"; then echo 'Running'; else echo 'Stopped'; fi
+      if full_enabled; then echo 'Full access enabled'; else echo 'Full access disabled'; fi
+      if version=$(./core/ka-client codex-version); then printf 'Codex %s\n' "$version"; else echo 'Use ai-karilaa codex update'; fi ;;
+    start|stop|restart) exec systemctl --user "$1" "$unit" ;;
+    register) register_command ;;
+    setup|pair)
+      if [[ $1 == setup && $PWD != "$HOME/.local/lib/ai-karilaa" ]]; then
+        pair # The installer holds the lock and will activate the staged unit.
+      else
+        lock_installation
+        ./core/ka-client check
+        pair
+        systemctl --user enable "$unit"
+        systemctl --user restart "$unit"
+      fi ;;
+    access) lock_installation; toggle_access ;;
+    update) exec ./update.sh ;;
+    *) usage >&2; exit 2 ;;
+  esac
+elif [[ $# == 2 ]]; then
+  case "$1/$2" in
+    update/--check) exec ./update.sh --check ;;
+    codex/version) exec ./core/ka-client codex-version ;;
+    codex/update|codex/install) update_codex local ;;
+    # Only fixed operations are available to the separate systemd user job.
+    # Never accept remote scripts, URLs, filenames or versions.
+    apply-update/client|apply-update/codex)
+      systemctl --user is-active --quiet "$unit"
+      if [[ $2 == client ]]; then exec ./update.sh --apply; fi
+      update_codex remote ;;
+    *) usage >&2; exit 2 ;;
+  esac
+else
+  usage >&2
+  exit 2
+fi

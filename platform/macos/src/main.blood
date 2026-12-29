@@ -141,7 +141,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
             Cocoa.check(login, if enabled { 1 } else { 0 })
             step(app)
             if selected(close) { worker.abort(); return 0 }
-            if selected(update) && available && !busy && update_app(app, exe, resources, lang) {
+            if selected(update) && available && !busy && update_app(app, exe, resources, lang, false) {
                 worker.abort()
                 return 0
             }
@@ -157,7 +157,21 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                 break
             }
             let status = try { worker.try_wait()? } catch { _ => { worker.abort(); return 1 } }
-            if status.is_some() { worker.abort(); return 0 }
+            if status is .Some(exit) {
+                worker.abort()
+                let task = match exit { .Code { code } => code, _ => 0 }
+                if task == 44 {
+                    if update_app(app, exe, resources, lang, true) { return 0 }
+                    break
+                }
+                if task == 45 {
+                    if !progress(app, exe, "install-codex", tr(lang, "Updating Codex…", "Обновление Codex…", "Оновлення Codex…")) {
+                        notify(tr(lang, "Codex update failed.", "Не удалось обновить Codex.", "Не вдалося оновити Codex."))
+                    }
+                    break
+                }
+                return 0
+            }
         }
     }
 }

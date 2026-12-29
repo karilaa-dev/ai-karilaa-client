@@ -74,7 +74,7 @@ fn run_tray(w: u64, exe: str, base: str, state: str, lang: str, mut monitor: std
             let event = poll(w, false)
             let action = if event == 9 { menu(w, login, full, lang, activity.active, available) } else { event }
             if action == 3 { worker.abort(); return 0 }
-            if action == 5 && available && update(w, base, state, lang, mut worker, mut activity) {
+            if action == 5 && available && update(w, base, state, lang, mut worker, mut activity, false) {
                 worker.abort()
                 return 0
             }
@@ -94,7 +94,23 @@ fn run_tray(w: u64, exe: str, base: str, state: str, lang: str, mut monitor: std
                 }
             }
             let status = try { worker.try_wait()? } catch { _ => { worker.abort(); return 1 } }
-            if status.is_some() { worker.abort(); return 0 }
+            if status is .Some(exit) {
+                let task = match exit { .Code { code } => code, _ => 0 }
+                if task == 44 {
+                    let success = update(w, base, state, lang, mut worker, mut activity, true)
+                    worker.abort()
+                    if success { return 0 }
+                    break
+                }
+                worker.abort()
+                if task == 45 {
+                    if !invoke(core(base, "install-codex"), "") {
+                        let _ = Win.alert(w, wide(tr(lang, "Codex update failed.", "Не удалось обновить Codex.", "Не вдалося оновити Codex.")), wide("AI KaRiLaA"), 48)
+                    }
+                    break
+                }
+                return 0
+            }
             std.time.sleep(std.time.millis(40))
         }
     }

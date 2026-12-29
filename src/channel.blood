@@ -1,0 +1,88 @@
+namespace karilaa
+
+// Pairing conveys the server public key outside the device connection. The
+// private client value stays local. A fresh pair of challenges on every
+// connection separates the traffic keys from pairing and previous sessions.
+struct Traffic { key: [u8; 32], counter: u64 = 0 }
+struct Channel { outbound: Traffic, inbound: Traffic }
+
+fn decode_key(value: str) -> Option<[u8; 32]> {
+    if value.len() != 44 { return .None }
+    try {
+        let bytes = std.enc.base64_decode_vec(value, .Standard)?
+        if bytes.len() != 32 { return .None }
+        let key: [u8; 32] = [0; 32]
+        for i in 0u64..32u64 { key[i] = bytes[i] }
+        if std.enc.base64_str(key, .Standard) != value { return .None }
+        .Some(move key)
+    } catch { _ => .None }
+}
+
+fn channel(shared: [u8; 32], context: str) -> Option<Channel> {
+    let prk = std.crypto.hkdf_sha256_extract(context, shared)
+    defer std.mem.volatile_zero(mut prk)
+    let send: [u8; 32] = [0; 32]
+    let recv: [u8; 32] = [0; 32]
+    try {
+        std.crypto.hkdf_sha256_expand_into(prk, "ai-karilaa/v2/client", mut send)?
+        std.crypto.hkdf_sha256_expand_into(prk, "ai-karilaa/v2/server", mut recv)?
+        .Some(Channel { outbound: Traffic { key: send }, inbound: Traffic { key: recv } })
+    } catch { _ => .None }
+}
+
+fn nonce(mut traffic: Traffic) -> str {
+    let counter = traffic.counter
+    traffic.counter += 1
+    let value = "$counter"
+    let pad = "000000000000"
+    let prefix = pad[0..12 - value.len()]
+    "$prefix$value"
+}
+
+fn seal_frame(mut traffic: Traffic, data: str) -> Option<str> {
+    if traffic.counter >= 4294967296 || data.len() > 16777216 { return .None }
+    let iv = nonce(mut traffic)
+    try {
+        let sealed = std.bytes.Bytes.new()
+        std.crypto.aes_gcm_seal(traffic.key, iv, "ai-karilaa/v2", data, mut sealed)?
+        .Some(std.enc.base64_str(sealed, .Standard))
+    } catch { _ => .None }
+}
+
+fn open_frame(mut traffic: Traffic, frame: str) -> Option<str> {
+    if traffic.counter >= 4294967296 || frame.len() > 22369644 { return .None }
+    let iv = nonce(mut traffic)
+    try {
+        let bytes = std.enc.base64_decode_vec(frame, .Standard)?
+        if bytes.len() < 16 || bytes.len() > 16777232 { return .None }
+        let plain = std.bytes.Bytes.new()
+        std.crypto.aes_gcm_open(traffic.key, iv, "ai-karilaa/v2", bytes.view_of(), mut plain)?
+        .Some(plain.to_str()?)
+    } catch { _ => .None }
+}
+
+fn send_frame(mut conn: http.WsConn, mut link: Channel, data: str) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(sealed) = seal_frame(mut link.outbound, data) else { return false }
+    try {
+        conn.send_text(sealed, http.read_deadline(std.sys.Clock.now(), 15000))?
+        true
+    } catch { _ => false }
+}
+
+fn handshake(cfg: Config, challenge: str, mut conn: http.WsConn) -> Option<Channel>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    try {
+        let event = conn.next_event(http.read_deadline(std.sys.Clock.now(), 10000))?
+        let .Some(ev) = move event else { return .None }
+        match move ev {
+            .Message(.Text(peer)) => {
+                if !decode_key(peer).is_some() { return .None }
+                let .Some(key) = decode_key(cfg.Key) else { return .None }
+                defer std.mem.volatile_zero(mut key)
+                channel(key, "live/${cfg.Server}/${cfg.Peer}/$challenge/$peer")
+            },
+            _ => .None,
+        }
+    } catch { _ => .None }
+}

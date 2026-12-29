@@ -1,0 +1,38 @@
+namespace karilaa
+
+@derive(std.Json)
+struct Capabilities {
+    action: str = "capabilities",
+    full: bool,
+    sandbox: str,
+    clientVersion: str,
+    codexVersion: str,
+    clientUpdate: bool,
+    codexUpdate: bool,
+}
+
+fn capabilities(home: str, full: bool, tray: bool) -> Capabilities
+    needs { std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let sandbox = if windows() {
+        try { std.sys.Fs.read_text(join(home, "sandbox.txt"))?.trim() } catch { _ => "" }
+    } else { "" }
+    let managed = tray || (platform() == "linux" && std.sys.Env.var_non_empty("INVOCATION_ID").is_some())
+    Capabilities { full, sandbox, clientVersion: client_version(), codexVersion: codex_version(home),
+        clientUpdate: managed, codexUpdate: managed && !std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() }
+}
+
+// The transient unit survives replacement of the user service. Only the two
+// fixed operations below are available, never a supplied URL or command.
+fn linux_update(client: bool) -> bool needs { std.sys.Process, std.os.Libc } {
+    if platform() != "linux" { return false }
+    try {
+        let core = std.path.parent_in(.Posix, std.os.self_path()?)?
+        let base = std.path.parent_in(.Posix, core)?
+        let cmd = std.sys.command("/usr/bin/systemd-run")
+        cmd.args = ["--user", "--collect", "--unit=ai-karilaa-update.service", join(base, "ai-karilaa"),
+            "apply-update", if client { "client" } else { "codex" }]
+        cmd.timeout_ns = 10000000000
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch { _ => false }
+}

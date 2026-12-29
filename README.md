@@ -4,6 +4,14 @@
 
 The server runs the model and keeps the conversation, file references and command output. The client opens an outbound connection and starts the installed Codex execution service. Browser uploads and previews travel through the server as encrypted chunks. Files stay on the computer. Open a preview with the client running and the file in its original location. Content printed by commands can still reach the model and the server. The website supplies the browser code and distributes public keys, so use a site you trust.
 
+## Connection security
+
+The updated client requires a fresh **K2** code from a trusted, signed-in website. Check the address before copying it. The code pins the server public key and contains a single-use invitation. Setup authenticates the enrollment response before saving the pairing. A previous bearer-token pairing cannot be upgraded in place. After reconnecting, remove the old entry in Settings.
+
+The client uses X25519 and [HKDF-SHA256](https://www.rfc-editor.org/rfc/rfc5869.html) to derive separate keys for each direction. Both endpoints contribute fresh challenges on every connection. [AES-GCM](https://www.rfc-editor.org/rfc/rfc5116.html) protects the contents and order of commands, replies and capability reports inside the WebSocket. A failed check ends the connection. There is no fallback to the legacy protocol.
+
+This protects an established connection against traffic changes at a relay. A relay can still block traffic. A compromised website, account, endpoint or initial pairing screen can still grant access. Keep the local pairing file private. This protocol has not been independently audited.
+
 ## Connect a computer
 
 1. Setup checks for the official [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) version 0.177.1 or newer with `codex exec-server`. If the CLI is missing or outdated, you can approve the official OpenAI installer directly in setup. It runs as your user and may update PATH. AI KaRiLaA checks the result before pairing. You can decline and install Codex yourself. No local AI login is required.
@@ -11,7 +19,7 @@ The server runs the model and keeps the conversation, file references and comman
 3. During setup, check the prefilled address `https://aitg.karilaa.dev`, enter your single-use code and choose your default folder. Keep your code private. The computer starts with the system name. You can rename it in **Settings → Computers**.
 4. Open the **Cloud** menu in a new chat and select your computer. **Default** creates a folder for that chat under your chosen directory. You can also enter an existing absolute folder path on the computer.
 
-**Auto** uses the native Codex sandbox to restrict writes to the selected project and limit networking. **Full access** allows commands to use the network and modify any files your account can change. Both modes run without per-command approval. Full access is off until you enable it locally. To use it for a new chat, click **Auto** beside the attachment button, choose **Full access** and read the warning. You can confirm after five seconds.
+**Auto** uses the native Codex sandbox to restrict writes to the selected project and limit networking. **Full access** allows commands to use the network and modify any files your account can change. Both modes run without per-command approval. Full access is off until you enable it locally. To use it for a new chat, click **Auto** beside the attachment button, choose **Full access** and read the warning. The website waits five seconds on first confirmation in a browser. Later chats still require an explicit choice. Clearing browser storage resets the timer.
 
 At startup the client checks the installed CLI. It checks the previously selected executable, PATH and common installation locations. To specify another executable, set `AI_KARILAA_CODEX` to an absolute path in the launching environment. Windows requires a native executable. The worker honors an explicit `CODEX_HOME`. Keep Codex up to date. The execution protocol can change between versions.
 
@@ -33,15 +41,30 @@ Use a regular user with a running systemd user manager. Run the following comman
 curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash
 ```
 
-The default directory is `~/.ai-karilaa`. The installer follows your locale. Set `AI_KARILAA_LANGUAGE` to `en`, `ru` or `uk` to choose another language. The installer asks before enabling the service at login. Run `~/.local/lib/ai-karilaa/access.sh` to toggle Full access and restart the client. Stop it with `systemctl --user stop ai-karilaa.service`.
+The default directory is `~/.ai-karilaa`. The installer follows your locale. Set `AI_KARILAA_LANGUAGE` to `en`, `ru` or `uk` to choose another language. The installer asks before enabling the service at login.
 
-Revoke the pairing on the website to remove the computer. Run the installer again to pair it with a fresh code.
+Allow registration with sudo to install the shared `/usr/local/bin/ai-karilaa` command. Each user needs their own installation and pairing. The client, its files and its systemd service run under that user's account. If you decline or sudo is unavailable, the installer places the command in `~/.local/bin`. If necessary, add that directory to your shell's PATH with `export PATH="$HOME/.local/bin:$PATH"`. Run `ai-karilaa register` to retry registration.
+
+| Command | What it does |
+| --- | --- |
+| `ai-karilaa status` | Show the client and Codex versions, pairing, service and local Full access state. |
+| `ai-karilaa start`, `stop` or `restart` | Manage the systemd user service. |
+| `ai-karilaa access` | Toggle Full access locally and restart the client. |
+| `ai-karilaa pair` | Connect using a fresh code and reset Full access to off. |
+| `ai-karilaa update --check` | Check for a newer client release. |
+| `ai-karilaa update` | Install the latest stable client after confirmation. |
+| `ai-karilaa codex version` | Show which version of Codex the client uses. |
+| `ai-karilaa codex update` | Install or update the official Codex CLI and restart the client if running. |
+
+Revoke the pairing on the website to remove the computer.
 
 ## Updates
 
+**Settings → Computers** shows the versions reported by each connected client. When a newer stable version is available, choose the component to update and confirm. The client must be idle. Only the two built-in updaters can be requested. The website cannot supply an installer, URL or command. A pinned `AI_KARILAA_CODEX` installation requires manual updates. Check the reported version after the client reconnects.
+
 Install the current release manually once if you still use v0.0.1. On Windows and Mac, **Update** checks for a newer stable GitHub release at startup and every four hours. It stays disabled while current or busy. When you choose to update, the client verifies the download digest and signing identity before installing. Automatic replacement requires a signed installation. On a Mac, place the application in a writable Applications folder first.
 
-On Linux, run `~/.local/lib/ai-karilaa/update.sh --check` to check for updates and `~/.local/lib/ai-karilaa/update.sh` to install. Updates preserve your pairing and local access choices.
+On Linux, use `ai-karilaa update`. If upgrading from v0.0.2, run `~/.local/lib/ai-karilaa/update.sh` once. Updates preserve compatible pairings and local access choices. An older pairing may need a new code. If prompted, run `ai-karilaa pair` to reconnect.
 
 ## Download a test build
 
