@@ -1,16 +1,16 @@
 namespace karilaa
 
 
-fn connect(home: str, cfg: Config, auto: bool) -> bool
+fn connect(home: str, cfg: Config, full: bool) -> bool
     needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
-    let enabled = auto
     let headers: Vec<(str, str)> = [("Authorization", "Bearer ${cfg.Token}"), ("X-Client-Protocol", "1")]
     if windows() {
         let sandbox = try { std.sys.Fs.read_text(join(home, "sandbox.txt"))?.trim() } catch { _ => "" }
         if sandbox == "mxc" || sandbox == "elevated" { headers.push(("X-Windows-Sandbox", sandbox)) }
-        else { enabled = false }
+        else { return false }
     }
-    if enabled { headers.push(("X-Device-Auto", "1")) }
+    headers.push(("X-Device-Auto", "1"))
+    if full { headers.push(("X-Device-Full", "1")) }
     let url = "ws${cfg.Origin[4..cfg.Origin.len()]}/api/device/live"
     let local = loopback(cfg.Origin)
     let dial = http.WsDialConfig { allow_private_ips: local, allow_insecure: local, connect_timeout_ms: 20000,
@@ -21,7 +21,7 @@ fn connect(home: str, cfg: Config, auto: bool) -> bool
     }
     let children = Vec.new<Executor>()
     let files = Vec.new<Upload>()
-    let revoked = serve(home, cfg, enabled, mut conn, mut children, mut files)
+    let revoked = serve(home, cfg, full, mut conn, mut children, mut files)
     conn.abort()
     for executor in move children { executor.child.abort() }
     for file in move files { let _ = finish_upload(move file, false) }
@@ -45,8 +45,8 @@ fn finish(id: str, mut children: Vec<Executor>, mut files: Vec<Upload>) needs { 
     }
 }
 
-fn apply(home: str, cfg: Config, req: Request, action: str, mut children: Vec<Executor>, mut files: Vec<Upload>, mut reply: Reply) -> bool
-    needs { Rename, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+fn apply(home: str, cfg: Config, secret: [u8; 32], req: Request, action: str, mut children: Vec<Executor>, mut files: Vec<Upload>, mut reply: Reply) -> bool
+    needs { Rename, std.sys.Random, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
     if action == "deny" { return false }
     if action == "close" {
         finish(req.session, mut children, mut files)
@@ -57,16 +57,21 @@ fn apply(home: str, cfg: Config, req: Request, action: str, mut children: Vec<Ex
         "create" => { reply.folder = folder; true },
         "select" => { reply.folder = folder; true },
         "open" => start_child(home, req, mut children),
-        "write" => put_chunk(mut files, req),
-        "read" => read_chunk(req, mut reply),
+        "key" => { reply.data = std.enc.base64_str(std.crypto.x25519_public(secret), .Standard); true },
+        "write" => put_chunk(mut files, secret, req),
+        "upload" => put_chunk(mut files, secret, req),
+        "preview" => read_chunk(secret, req, mut reply),
+        "stat" => read_chunk(secret, req, mut reply),
         _ => false,
     }
 }
 
 // One loop owns every pipe and WebSocket. Wait for server heartbeats while
 // idle and interleave bounded pipe reads with messages during live turns.
-fn serve(home: str, cfg: Config, enabled: bool, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
+fn serve(home: str, cfg: Config, full: bool, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
     needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
+    let .Some(secret) = random_secret() else { return false }
+    defer std.mem.volatile_zero(mut secret)
     let sessions = Set.new<str>()
     let last = std.sys.Clock.now()
     loop {
@@ -94,9 +99,9 @@ fn serve(home: str, cfg: Config, enabled: bool, mut conn: http.WsConn, mut child
                     if !input(mut children, req.id, raw) { return false }
                     continue
                 }
-                let action = decide(req, enabled, windows(), mut sessions)
+                let action = decide(req, full, windows(), mut sessions)
                 let reply = Reply { id: req.id.clone() }
-                let ok = apply(home, cfg, req, action, mut children, mut files, mut reply)
+                let ok = apply(home, cfg, secret, req, action, mut children, mut files, mut reply)
                 // Close is a one-way cancellation. The server has no pending reply for it.
                 if action == "close" { continue }
                 if !ok && action == "open" { let _ = sessions.remove(req.session) }

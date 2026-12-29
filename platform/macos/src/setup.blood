@@ -1,0 +1,71 @@
+namespace status
+
+fn check_message(lang: str) -> str {
+    tr(lang, "Install or update OpenAI Codex CLI, then reopen AI KaRiLaA. The client requires codex exec-server.",
+        "Установите или обновите OpenAI Codex CLI с поддержкой codex exec-server и снова откройте AI KaRiLaA.",
+        "Установіть або оновіть OpenAI Codex CLI з підтримкою codex exec-server і знову відкрийте AI KaRiLaA.")
+}
+
+fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
+    needs { Cocoa, std.sys.Process, std.os.Libc } {
+    Cocoa.activate(app, true)
+    let website = "https://aitg.karilaa.dev"
+    let path = "$home/Documents/AI KaRiLaA"
+    let pairing = ""
+    let host = string(Cocoa.hostname(Cocoa.process(Cocoa.processes())))
+    let computer = if host.ends_with(".local") { host[0..host.len()-6].clone() } else { host.clone() }
+    loop {
+        let lang = language()
+        let alert = Cocoa.new_obj(Cocoa.alerts())
+        defer Cocoa.release(alert)
+        Cocoa.title(alert, ns(tr(lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA")))
+        Cocoa.detail(alert, ns(tr(lang,
+            "While active, this app lets the website and potentially its owner run commands and access files. Only pair with a site you trust. Auto uses the Codex sandbox.",
+            "Пока клиент работает, сайт и, возможно, его владелец смогут выполнять команды и получать доступ к файлам. Подключайтесь только к доверенному сайту. «Авто» использует песочницу Codex.",
+            "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреному сайту. «Авто» використовує пісочницю Codex.")))
+        let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 208.0 }))
+        let url = input(form, tr(lang, "Website", "Сайт", "Сайт"), 154.0, false)
+        let code = input(form, tr(lang, "One-time code from Settings → Computers", "Код из раздела «Настройки → Компьютеры»", "Код із розділу «Налаштування → Комп’ютери»"), 96.0, true)
+        let folder = input(form, tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 38.0, false)
+        Cocoa.set_text(url, ns(website))
+        Cocoa.set_text(code, ns(pairing))
+        Cocoa.set_text(folder, ns(path))
+        let full = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.buttons()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 25.0 }))
+        Cocoa.button_type(full, 3)
+        Cocoa.caption(full, ns(full_title(lang)))
+        Cocoa.check(full, 0)
+        Cocoa.add(form, full)
+        Cocoa.accessory(alert, form)
+        let _ = Cocoa.button(alert, ns(tr(lang, "Connect", "Подключить", "Підключити")))
+        let _ = Cocoa.button(alert, ns(tr(lang, "Choose folder…", "Выбрать папку…", "Вибрати папку…")))
+        let _ = Cocoa.button(alert, ns(tr(lang, "Language…", "Язык…", "Мова…")))
+        let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
+        let response = Cocoa.modal(alert)
+        if response < 1000 || response > 1002 { return false }
+        website = string(Cocoa.text(url))
+        pairing = string(Cocoa.text(code))
+        path = string(Cocoa.text(folder))
+        if response == 1002 { choose_language(); continue }
+        if response == 1001 {
+            let panel = Cocoa.panel(Cocoa.panels())
+            Cocoa.dirs(panel, true)
+            Cocoa.files(panel, false)
+            Cocoa.create(panel, true)
+            if Cocoa.modal(panel) == 1 && Cocoa.url(panel) is .Some(chosen) { path = string(Cocoa.path(chosen)) }
+            continue
+        }
+        if website.is_empty() || !path.starts_with("/") || pairing.is_empty() {
+            notify(tr(lang, "Enter the website, code and absolute folder path.", "Укажите сайт, код и полный путь к папке.", "Укажіть сайт, код і повний шлях до папки."))
+            continue
+        }
+        if !invoke(exe, "check", "") { notify(check_message(lang)); continue }
+        let allow = Cocoa.state(full) == 1
+        if allow && !authorize(app, target, home, lang) { continue }
+        if invoke(exe, "setup", "$website\n$pairing\n$computer\n$path\n") {
+            save("AllowFullAccess", if allow { "yes" } else { "no" })
+            Cocoa.set_text(code, ns(""))
+            return true
+        }
+        notify(tr(lang, "Pairing failed. Check the website, code and folder.", "Не удалось подключиться. Проверьте сайт, код и папку.", "Не вдалося підключитися. Перевірте сайт, код і папку."))
+    }
+}

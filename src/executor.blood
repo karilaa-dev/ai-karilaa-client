@@ -1,22 +1,21 @@
 namespace karilaa
 
-struct Executor { id: str, child: std.sys.IoChild, buf: std.bytes.Bytes }
+struct Executor { id: str, auto: bool, folder: str, level: str, child: std.sys.IoChild, buf: std.bytes.Bytes }
 
-fn executor_command(base: str, cwd: str, sandbox: str) -> std.sys.Command needs { std.sys.Env } {
-    let cmd = std.sys.command(join(base, if windows() { "codex.exe" } else { "codex" }))
+fn executor_command(exe: str, cwd: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(exe)
     cmd.cwd = cwd.clone()
     cmd.args = ["exec-server", "--listen", "stdio"]
     let env: Vec<str> = []
-    for key in ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TMP", "TEMP", "TMPDIR",
+    for key in ["HOME", "CODEX_HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TMP", "TEMP", "TMPDIR",
         "SystemDrive", "SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
         "ProgramFiles", "ProgramData", "PUBLIC", "USERNAME", "HOMEDRIVE", "HOMEPATH", "WINDIR", "PSModulePath"] {
         if std.sys.Env.var_non_empty(key) is .Some(v) { env.push("$key=$v") }
     }
     let path = std.sys.Env.var_non_empty("PATH") ?? ""
     let sep = if windows() { ";" } else { ":" }
-    let bin = join(base, "codex-path")
-    env.push("PATH=$bin$sep$path")
-    env.push("CODEX_HOME=$sandbox")
+    let bin = try { std.path.parent_in(std.path.host_flavor(), exe)? } catch { _ => "" }
+    if !bin.is_empty() { env.push("PATH=$bin$sep$path") }
     cmd.env = .Some(move env)
     cmd
 }
@@ -24,14 +23,13 @@ fn executor_command(base: str, cwd: str, sandbox: str) -> std.sys.Command needs 
 fn start_child(home: str, req: Request, mut children: Vec<Executor>) -> bool
     needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
     try {
-        let base = std.path.parent_in(std.path.host_flavor(), std.os.self_path()?)?
-        let sandbox = join(home, "executor")
-        std.sys.Fs.make_dir_all(sandbox)?
-        let cmd = executor_command(base, req.folder, sandbox)
+        let .Some(exe) = installed_codex(home) else { return false }
+        let cmd = executor_command(exe, req.folder)
         let options = std.sys.SpawnOptions.piped()
         options.stderr = .Null
+        let level = if windows() { std.sys.Fs.read_text(join(home, "sandbox.txt"))?.trim() } else { "" }
         let child = std.sys.spawn_io(cmd, options)?
-        children.push(Executor { id: req.session.clone(), child, buf: std.bytes.Bytes.new() })
+        children.push(Executor { id: req.session.clone(), auto: req.mode == "auto", folder: req.folder.clone(), level, child, buf: std.bytes.Bytes.new() })
         true
     } catch { _ => false }
 }
@@ -43,6 +41,7 @@ fn input(mut children: Vec<Executor>, id: str, raw: str) -> bool {
         try {
             let packet = std.json.Value.parse(raw)?.get("packet")?
             if !packet.is_object() { return false }
+            if children[i].auto && !auto_packet(packet, children[i].folder, windows(), children[i].level) { return false }
             let line = packet.encode()
             line.push("\n")
             children[i].child.write_all(line)?

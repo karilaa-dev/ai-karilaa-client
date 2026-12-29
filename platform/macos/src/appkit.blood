@@ -10,6 +10,39 @@ struct Size { width: f64, height: f64 }
 struct Rect { x: f64, y: f64, width: f64, height: f64 }
 
 extern service Cocoa {
+    @objc_class("NSButton") fn buttons() -> Obj;
+    @objc_class("NSProcessInfo") fn processes() -> Obj;
+    @objc_class("NSLocale") fn locales() -> Obj;
+    @objc_class("NSUserDefaults") fn preferences() -> Obj;
+    @objc_class("NSTimer") fn timers() -> Obj;
+    @objc_class("NSRunLoop") fn loops() -> Obj;
+    @objc_class("NSWorkspace") fn workspaces() -> Obj;
+    @objc("processInfo") fn process(cls: Obj) -> Obj;
+    @objc("hostName") fn hostname(process: Obj) -> Obj;
+    @objc("preferredLanguages") fn languages(cls: Obj) -> Obj;
+    @objc("firstObject") fn first(list: Obj) -> Option<Obj>;
+    @objc("standardUserDefaults") fn defaults(cls: Obj) -> Obj;
+    @objc("stringForKey:") fn get_pref(defaults: Obj, key: Obj) -> Option<Obj>;
+    @objc("setObject:forKey:") fn save_pref(defaults: Obj, value: Obj, key: Obj);
+    @objc("setMainMenu:") fn main_menu(app: Obj, menu: Obj);
+    @objc("setSubmenu:") fn submenu(item: Obj, menu: Obj);
+    @objc("setKeyEquivalentModifierMask:") fn modifiers(item: Obj, mask: u64);
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: Obj, name: Obj, label: Obj) -> Option<Obj>;
+    @objc("setEnabled:") fn enabled(button: Obj, value: bool);
+    @objc("setTitle:") fn caption(button: Obj, value: Obj);
+    @objc("setAlternateTitle:") fn set_alt(button: Obj, value: Obj);
+    @objc("alternateTitle") fn alternate(button: Obj) -> Obj;
+    @objc("setButtonType:") fn button_type(button: Obj, kind: u64);
+    @objc("setAlertStyle:") fn alert_style(alert: Obj, style: u64);
+    @objc("timerWithTimeInterval:target:selector:userInfo:repeats:") fn timer(cls: Obj, seconds: f64, target: Obj, sel: u64, info: Obj, repeats: bool) -> Obj;
+    @objc("currentRunLoop") fn current_loop(cls: Obj) -> Obj;
+    @objc("addTimer:forMode:") fn add_timer(o: Obj, timer: Obj, mode: Obj);
+    @objc("userInfo") fn timer_info(timer: Obj) -> Obj;
+    @objc("invalidate") fn stop(timer: Obj);
+    @objc("URLWithString:") fn settings_url(cls: Obj, text: Obj) -> Obj;
+    @objc("sharedWorkspace") fn workspace(cls: Obj) -> Obj;
+    @objc("openURL:") fn open_url(o: Obj, url: Obj) -> bool;
+    @c_symbol("ka_confirm_tick") fn tick() -> std.ffi.CFn<fn(u64,u64,Obj) -> ()>;
     @objc_class("NSApplication") fn app_class() -> Obj;
     @objc_class("NSAutoreleasePool") fn pool_class() -> Obj;
     @objc_class("NSString") fn strings() -> Obj;

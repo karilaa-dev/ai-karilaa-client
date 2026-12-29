@@ -58,6 +58,6 @@ else
   codesign --force --sign - "$app"
 fi
 ln -s /Applications "$work/volume/Applications"
-hdiutil create -ov -format UDZO -volname "AI KaRiLaA" -srcfolder "$work/volume" "$dmg"
+hdiutil create -ov -format ULMO -volname "AI KaRiLaA" -srcfolder "$work/volume" "$dmg"
 if "$sign"; then sign_release "$dmg"; fi
 mv -f -- "$dmg" "$root/dist/"

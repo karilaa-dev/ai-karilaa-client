@@ -9,6 +9,7 @@ struct Request {
     folder: str = "",
     path: str = "",
     data: str = "",
+    peer: str = "",
     offset: u64 = 0,
     limit: u64 = 0,
     end: bool = false,
@@ -37,12 +38,12 @@ fn local_file(path: str) -> bool {
     true
 }
 
-fn decide(req: Request, enabled: bool, windows: bool, mut sessions: Set<str>) -> str {
+fn decide(req: Request, full: bool, windows: bool, mut sessions: Set<str>) -> str {
     if req.action == "close" {
         let _ = sessions.remove(req.session)
         return "close"
     }
-    if req.mode != "full" && !(enabled && req.mode == "auto") { return "deny" }
+    if req.mode != "auto" && !(full && req.mode == "full") { return "deny" }
     if req.action == "prepare" && req.folder.is_empty() { return "create" }
     if !absolute(req.folder, windows) { return "deny" }
     match req.action {
@@ -51,7 +52,10 @@ fn decide(req: Request, enabled: bool, windows: bool, mut sessions: Set<str>) ->
             if sessions.len() >= 16 || req.session.len() != 36 || !sessions.insert(req.session.clone()) { return "deny" }
             "open"
         },
-        "read" => if local_file(req.path) { "read" } else { "deny" },
+        "key" => "key",
+        "stat" => if local_file(req.path) { "stat" } else { "deny" },
+        "preview" => if local_file(req.path) { "preview" } else { "deny" },
+        "upload" => if local_file(req.path) { "upload" } else { "deny" },
         "write" => if local_file(req.path) { "write" } else { "deny" },
         _ => "deny",
     }
@@ -71,16 +75,32 @@ test "workspace and file scope" {
     assert local_file(".karilaa-files/thread/file.png")
 }
 
-test "Auto can be locally disabled and sessions cannot be reopened" {
+test "Only a local opt-in enables Full access and sessions cannot be reopened" {
     let sessions = Set.new<str>()
     let req = Request { action: "open", session: "00000000-0000-0000-0000-000000000001",
         mode: "auto", folder: "/tmp/project", path: "" }
-    assert decide(req, false, false, mut sessions) == "deny"
-    assert decide(req, true, false, mut sessions) == "open"
+    assert decide(req, false, false, mut sessions) == "open"
     assert decide(req, true, false, mut sessions) == "deny"
     req.action = "close"
     assert decide(req, false, false, mut sessions) == "close"
     req.action = "open"
     req.mode = "full"
-    assert decide(req, false, false, mut sessions) == "open"
+    assert decide(req, false, false, mut sessions) == "deny"
+    assert decide(req, true, false, mut sessions) == "open"
+    for action in ["prepare", "write", "stat", "upload", "preview", "key", "read"] {
+        req.action = action.clone()
+        assert decide(req, false, false, mut sessions) == "deny"
+    }
+}
+
+test "File reads require an encrypted preview in every mode" {
+    let sessions = Set.new<str>()
+    let req = Request { action: "read", mode: "auto", folder: "/tmp/project", path: "document.txt" }
+    assert decide(req, false, false, mut sessions) == "deny"
+    req.mode = "full"
+    assert decide(req, true, false, mut sessions) == "deny"
+    req.action = "preview"
+    assert decide(req, true, false, mut sessions) == "preview"
+    req.path = "../outside.txt"
+    assert decide(req, true, false, mut sessions) == "deny"
 }

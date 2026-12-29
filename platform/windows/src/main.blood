@@ -22,82 +22,6 @@ fn core(base: str, action: str) -> std.sys.Command {
     cmd
 }
 
-fn probe(base: str, state: str, mode: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let scratch = at(state, "sandbox-check")
-    let home = at(state, "executor")
-    try { std.sys.Fs.make_dir_all(scratch)?; std.sys.Fs.make_dir_all(home)? } catch { _ => return false }
-    let cmd = std.sys.command(at(base, "core\\codex.exe"))
-    let shell = at(std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows", "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
-    cmd.cwd = scratch
-    cmd.timeout_ns = 120000000000
-    cmd.args = ["-c", "windows.sandbox=$mode", "sandbox", "--include-managed-config",
-        "--permission-profile", ":workspace", "--", shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"]
-    let env: Vec<str> = []
-    for (key, value) in std.sys.Env.vars() {
-        if std.text.ascii_lower_str(key) != "codex_home" { env.push("$key=$value") }
-    }
-    env.push("CODEX_HOME=$home")
-    cmd.env = .Some(move env)
-    invoke(cmd, "")
-}
-
-fn sandbox(w: u64, base: str, state: str) -> bool needs { Win, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let mode = "mxc"
-    if !probe(base, state, mode) {
-        if Win.alert(w, wide("Auto mode needs the legacy Windows sandbox. Codex may ask for administrator permission to create restricted users and firewall rules. Continue?"), wide("Set up Auto mode"), 0x124) != 6 { return false }
-        mode = "elevated"
-        if !probe(base, state, mode) {
-            let _ = Win.alert(w, wide("The Windows sandbox could not be started. Check your system policy."), wide("AI KaRiLaA"), 48)
-            return false
-        }
-    }
-    try { std.sys.write_text(at(state, "sandbox.txt"), mode)?; true } catch { _ => false }
-}
-
-fn setup(w: u64, base: str, state: str) -> bool
-    needs { Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
-    let _ = field(w, "STATIC", "While active, this app lets the website and potentially its owner run commands and read files on your PC. Only connect to a website you trust.", 0, 0, 20, 18, 456, 58)
-    let _ = field(w, "STATIC", "Website address", 0, 0, 20, 78, 450, 20)
-    let url = field(w, "EDIT", "", 11, 0x810080, 20, 100, 454, 26)
-    let _ = field(w, "STATIC", "One-time code from Settings > Computers", 0, 0, 20, 139, 450, 20)
-    let code = field(w, "EDIT", "", 12, 0x8100a0, 20, 161, 454, 26)
-    let _ = field(w, "STATIC", "Computer name", 0, 0, 20, 200, 450, 20)
-    let name = field(w, "EDIT", std.sys.Env.var_non_empty("COMPUTERNAME") ?? "Windows PC", 13, 0x810080, 20, 222, 454, 26)
-    let _ = field(w, "STATIC", "Default folder for new chats", 0, 0, 20, 263, 450, 20)
-    let folder = field(w, "EDIT", at(std.sys.Env.var_non_empty("USERPROFILE") ?? "", "AI KaRiLaA"), 14, 0x810080, 20, 285, 353, 26)
-    let _ = field(w, "BUTTON", "Browse…", 4, 0x10000, 383, 284, 91, 28)
-    let _ = field(w, "STATIC", "Auto limits changes to the project. Full access can change files anywhere your account can write.", 0, 0, 20, 326, 454, 43)
-    let _ = field(w, "BUTTON", "Cancel", 3, 0x10000, 256, 379, 99, 32)
-    let button = field(w, "BUTTON", "Connect", 1, 0x10001, 364, 379, 110, 32)
-    let _ = Win.show(w, 5)
-    let _ = Win.focus(url)
-    loop {
-        let action = poll(w, true)
-        if action == 3 || action == 2 { return false }
-        if action == 4 {
-            if choose(w) is .Some(path) { let _ = Win.set(folder, wide(path)) }
-        }
-        if action == 1 {
-            if text(url).is_empty() || text(code).is_empty() || text(name).is_empty() || text(folder).is_empty() {
-                let _ = Win.alert(w, wide("Fill in all four fields."), wide("AI KaRiLaA"), 48)
-                continue
-            }
-            let _ = Win.set(button, wide("Checking…"))
-            if sandbox(w, base, state) {
-                let input = "${text(url)}\n${text(code)}\n${text(name)}\n${text(folder)}\n"
-                if invoke(core(base, "setup"), input) {
-                    let _ = Win.set(code, wide(""))
-                    let _ = Win.show(w, 0)
-                    return true
-                }
-                let _ = Win.alert(w, wide("Pairing failed. Check your website address, one-time code and folder."), wide("AI KaRiLaA"), 48)
-            }
-            let _ = Win.set(button, wide("Connect"))
-        }
-        std.time.sleep(std.time.millis(20))
-    }
-}
-
 fn set_login(exe: str, enabled: bool) -> bool needs { Win } {
     let key: u64 = 0xffffffff80000001
     let path = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
@@ -109,7 +33,7 @@ fn set_login(exe: str, enabled: bool) -> bool needs { Win } {
     Win.delete_key(key, path, name) == 0
 }
 
-fn run(w: u64, exe: str, base: str, state: str) -> u8
+fn run(w: u64, exe: str, base: str, state: str, lang: str) -> u8
     needs { Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let icon = Win.load_image(0, wide(at(base, "logo.ico")), 1, 16, 16, 0x10)
     if icon == 0 { return 1 }
@@ -119,22 +43,25 @@ fn run(w: u64, exe: str, base: str, state: str) -> u8
     defer { let _ = Win.notify(2, data) }
     let file = at(state, "tray.txt")
     let prefs = try { std.sys.Fs.read_text(file)? } catch { _ => "" }
-    let disabled = prefs.contains("disabled")
+    let full = prefs.contains("full")
     let login = prefs.contains("login")
     loop {
         let cmd = core(base, "run")
-        if disabled { cmd.args.push("--disable-auto") }
+        if full { cmd.args.push("--enable-full-access") }
         let worker = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
         loop {
             let event = poll(w, false)
-            let action = if event == 9 { menu(w, login, disabled) } else { event }
+            let action = if event == 9 { menu(w, login, full, lang) } else { event }
             if action == 3 { worker.abort(); return 0 }
             if action == 1 || action == 2 {
                 if action == 1 && set_login(exe, !login) { login = !login }
-                if action == 2 { disabled = !disabled }
+                if action == 2 {
+                    if !full && !confirm_full(lang) { continue }
+                    full = !full
+                }
                 let flags = if login { "login " } else { "" }
-                if disabled { flags.push("disabled") }
-                try { std.sys.write_text(file, flags)? } catch { _ => () }
+                if full { flags.push("full") }
+                try { std.sys.write_text(file, flags)? } catch { _ => { worker.abort(); return 1 } }
                 if action == 2 { worker.abort(); break }
             }
             let status = try { worker.try_wait()? } catch { _ => { worker.abort(); return 1 } }
@@ -152,11 +79,14 @@ pub fn main() -> u8 {
         let exe = try { std.os.self_path()? } catch { _ => return 1 }
         let base = try { std.path.parent_in(.Windows, exe)? } catch { _ => return 1 }
         let state = at(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "AI Karilaa")
-        let window = Win.create(0x10000, wide("STATIC"), wide("Connect AI KaRiLaA"), 0x00ca0000, -2147483648, 0, 510, 468, 0, 0, 0, 0)
+        let lang = language(state)
+        let window = Win.create(0x10000, wide("STATIC"), wide(tr(lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA")), 0x00ca0000, -2147483648, 0, 510, 428, 0, 0, 0, 0)
         if window == 0 { return 1 }
         defer { let _ = Win.destroy(window) }
         let _ = Win.proc(window, -4, Win.callback().raw())
-        if !invoke(core(base, "status"), "") && !setup(window, base, state) { return 0 }
-        run(window, exe, base, state)
+        if invoke(core(base, "status"), "") {
+            if !check(window, base, lang) { return 1 }
+        } else if !setup(window, base, state, lang) { return 0 }
+        run(window, exe, base, state, lang)
     }
 }

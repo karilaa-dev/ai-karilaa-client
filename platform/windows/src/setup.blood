@@ -1,0 +1,144 @@
+namespace tray
+
+fn tr(lang: str, en: str, ru: str, uk: str) -> str {
+    if lang == "uk" { return uk.clone() }
+    if lang == "ru" { return ru.clone() }
+    en.clone()
+}
+
+fn language(state: str) -> str needs { Win, std.sys.Fs, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 1 && (args[0] == "en" || args[0] == "ru" || args[0] == "uk") {
+        return args[0].clone()
+    }
+    let saved = try { std.sys.Fs.read_text(at(state, "language.txt"))? } catch { _ => "" }
+    if saved == "ru" || saved == "uk" || saved == "en" { return saved }
+    let id = Win.language() & 1023
+    if id == 25 { return "ru" }
+    if id == 34 { return "uk" }
+    "en"
+}
+
+fn documents() -> str needs { Win, std.sys.Env } {
+    let buf = Vec.filled<u16>(260, 0)
+    if Win.documents(0, 5, 0, 0, mut buf.items.slice_mut(0,260)) == 0 {
+        for i in 0u64..260u64 {
+            if buf[i] == 0 && i > 0 { return std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..i]) }
+        }
+    }
+    at(std.sys.Env.var_non_empty("USERPROFILE") ?? "", "Documents")
+}
+
+fn check(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
+    if invoke(core(base, "check"), "") { return true }
+    let _ = Win.alert(w, wide(tr(lang,
+        "Auto requires Windows PowerShell and a current OpenAI Codex CLI with exec-server. Install or update them, then reopen AI KaRiLaA.",
+        "Для «Авто» нужны Windows PowerShell и актуальный OpenAI Codex CLI с поддержкой exec-server. Установите или обновите их и снова откройте AI KaRiLaA.",
+        "Для «Авто» потрібні Windows PowerShell й актуальний OpenAI Codex CLI з підтримкою exec-server. Установіть або оновіть їх і знову відкрийте AI KaRiLaA.")), wide("AI KaRiLaA"), 48)
+    false
+}
+
+fn probe(base: str, mode: str) -> bool needs { std.sys.Process } {
+    let cmd = core(base, "probe")
+    cmd.args.push(mode.clone())
+    invoke(cmd, "")
+}
+
+fn sandbox(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
+    if !check(w, base, lang) { return false }
+    if probe(base, "mxc") { return true }
+    if Win.alert(w, wide(tr(lang,
+        "MXC is unavailable. Codex may request administrator permission to create restricted users and firewall rules for the legacy Windows sandbox. Continue?",
+        "MXC недоступна. Для настройки песочницы Codex может запросить права администратора, создать ограниченные учётные записи и правила брандмауэра. Продолжить?",
+        "MXC недоступна. Для налаштування пісочниці Codex може запитати права адміністратора, створити обмежені облікові записи та правила брандмауера. Продовжити?")), wide("AI KaRiLaA"), 0x124) != 6 { return false }
+    if probe(base, "elevated") { return true }
+    let _ = Win.alert(w, wide(tr(lang, "The Codex sandbox could not start. Check your system policy.",
+        "Не удалось запустить песочницу Codex. Проверьте системные политики.",
+        "Не вдалося запустити пісочницю Codex. Перевірте системні політики.")), wide("AI KaRiLaA"), 48)
+    false
+}
+
+fn setup(w: u64, base: str, state: str, lang: str) -> bool
+    needs { Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let _ = field(w, "STATIC", tr(lang,
+        "While active, this app lets the website and potentially its owner run commands and access files on your PC. Only connect to a site you trust.",
+        "Пока клиент работает, сайт и, возможно, его владелец смогут выполнять команды и получать доступ к файлам. Доверяйте только проверенным сайтам.",
+        "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреним сайтам."), 0, 0, 20, 18, 458, 64)
+    let _ = field(w, "STATIC", tr(lang, "Website", "Сайт", "Сайт"), 0, 0, 20, 84, 450, 20)
+    let url = field(w, "EDIT", "https://aitg.karilaa.dev", 11, 0x810080, 20, 106, 454, 26)
+    let _ = field(w, "STATIC", tr(lang, "One-time code from Settings → Computers", "Код из раздела «Настройки → Компьютеры»", "Код із розділу «Налаштування → Комп’ютери»"), 0, 0, 20, 145, 450, 20)
+    let code = field(w, "EDIT", "", 12, 0x8100a0, 20, 167, 454, 26)
+    let name = std.sys.Env.var_non_empty("COMPUTERNAME") ?? "Windows PC"
+    let _ = field(w, "STATIC", tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 0, 0, 20, 206, 450, 20)
+    let folder = field(w, "EDIT", at(documents(), "AI KaRiLaA"), 14, 0x810080, 20, 228, 344, 26)
+    let _ = field(w, "BUTTON", tr(lang, "Browse…", "Обзор…", "Огляд…"), 4, 0x10000, 374, 227, 100, 28)
+    let _ = field(w, "STATIC", tr(lang, "Auto uses the Codex sandbox. PowerShell and OpenAI Codex CLI are required. Full access starts off.",
+        "«Авто» использует песочницу Codex. Нужны PowerShell и OpenAI Codex CLI. Полный доступ выключен.",
+        "«Авто» використовує пісочницю Codex. Потрібні PowerShell й OpenAI Codex CLI. Повний доступ вимкнено."), 0, 0, 20, 272, 454, 62)
+    let _ = field(w, "BUTTON", tr(lang, "Cancel", "Отмена", "Скасувати"), 3, 0x10000, 211, 339, 118, 32)
+    let connect = tr(lang, "Connect", "Подключить", "Підключити")
+    let button = field(w, "BUTTON", connect, 1, 0x10001, 339, 339, 135, 32)
+    let _ = Win.show(w, 5)
+    let _ = Win.focus(code)
+    loop {
+        let action = poll(w, true)
+        if action == 3 || action == 2 { return false }
+        if action == 4 {
+            if choose(w) is .Some(path) { let _ = Win.set(folder, wide(path)) }
+        }
+        if action == 1 {
+            if text(url).is_empty() || text(code).is_empty() || text(folder).is_empty() {
+                let _ = Win.alert(w, wide(tr(lang, "Fill in all three fields.", "Заполните все поля.", "Заповніть усі поля.")), wide("AI KaRiLaA"), 48)
+                continue
+            }
+            let _ = Win.set(button, wide(tr(lang, "Checking…", "Проверка…", "Перевірка…")))
+            if sandbox(w, base, lang) {
+                let input = "${text(url)}\n${text(code)}\n$name\n${text(folder)}\n"
+                if invoke(core(base, "setup"), input) {
+                    try {
+                        std.sys.write_text(at(state, "language.txt"), lang)?
+                        std.sys.write_text(at(state, "tray.txt"), "")?
+                    } catch { _ => return false }
+                    let _ = Win.set(code, wide(""))
+                    let _ = Win.show(w, 0)
+                    return true
+                }
+                let _ = Win.alert(w, wide(tr(lang, "Pairing failed. Check the website, code and folder.", "Проверьте сайт, код и папку.", "Перевірте сайт, код і папку.")), wide("AI KaRiLaA"), 48)
+            }
+            let _ = Win.set(button, wide(connect))
+        }
+        std.time.sleep(std.time.millis(20))
+    }
+}
+
+fn confirm_full(lang: str) -> bool needs { Win, std.sys.Clock } {
+    let w = Win.create(0x10000, wide("STATIC"), wide("AI KaRiLaA"), 0x00ca0000, -2147483648, 0, 495, 220, 0, 0, 0, 0)
+    if w == 0 { return false }
+    defer { let _ = Win.destroy(w) }
+    let _ = Win.proc(w, -4, Win.callback().raw())
+    let _ = field(w, "STATIC", tr(lang,
+        "Full access lets the website run commands outside the Codex sandbox, read private files, change or delete data anywhere your account can, and access the network.",
+        "Полный доступ позволяет сайту выполнять команды вне песочницы Codex, читать личные файлы, изменять и удалять данные с вашими правами и использовать сеть.",
+        "Повний доступ дозволяє сайту виконувати команди поза пісочницею Codex, читати особисті файли, змінювати й видаляти дані з вашими правами та використовувати мережу."), 0, 0, 18, 18, 438, 96)
+    let cancel = field(w, "BUTTON", tr(lang, "Cancel", "Отмена", "Скасувати"), 3, 0x10001, 138, 121, 126, 32)
+    let title = tr(lang, "Enable", "Включить", "Увімкнути")
+    let button = field(w, "BUTTON", title, 1, 0x10000, 274, 121, 176, 32)
+    let _ = Win.enable(button, 0)
+    let _ = Win.show(w, 5)
+    let _ = Win.focus(cancel)
+    let end = Win.ticks() + 5000
+    let last = 6u64
+    loop {
+        let now = Win.ticks()
+        let left = if now < end { (end-now+999)/1000 } else { 0u64 }
+        if left != last {
+            let _ = Win.set(button, wide(if left == 0 { title.clone() } else { "$title ($left)" }))
+            if left == 0 { let _ = Win.enable(button, 1) }
+            last = left
+        }
+        let action = poll(w, true)
+        if action == 2 || action == 3 { return false }
+        if action == 1 && left == 0 { return true }
+        std.time.sleep(std.time.millis(40))
+    }
+}

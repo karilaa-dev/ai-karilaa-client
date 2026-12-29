@@ -10,7 +10,7 @@ export XDG_RUNTIME_DIR="$testdir"
 export PATH="$testdir/bin:$PATH"
 package="$testdir/AI KaRiLaA"
 mkdir -p "$HOME" "$testdir/bin" "$package/core"
-cp "$root/platform/linux/"{install.sh,ai-karilaa.service} "$package/"
+cp "$root/platform/linux/"{install.sh,ai-karilaa.service,access.sh} "$package/"
 cat > "$testdir/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -21,14 +21,15 @@ STUB
 cat > "$package/core/ka-client" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ $1 == check ]]; then exit 0; fi
 [[ $# == 1 && $1 == setup ]]
 mapfile -t input
-[[ ${#input[@]} == 4 && ${input[0]} == https://example.invalid && ${input[1]} == fake-code &&
-   ${input[2]} == "My computer" && ${input[3]} == "$HOME/My files" && -w "${input[3]}" ]]
+[[ ${#input[@]} == 4 && ${input[0]} == https://aitg.karilaa.dev && ${input[1]} == fake-code &&
+   ${input[2]} == "$(uname -n)" && ${input[3]} == "$HOME/.ai-karilaa" && -w "${input[3]}" ]]
 STUB
 chmod +x "$testdir/bin/systemctl" "$package/core/ka-client"
 install_test() {
-  printf '%s\n' https://example.invalid 'My computer' "$HOME/My files" "$1" "$2" | "$package/install.sh" > /dev/null
+  printf '%s\n' "" "" "$1" "$2" | "$package/install.sh" > /dev/null
 }
 if install_test fake-code n; then echo 'Installed without consent' >&2; exit 1; fi
 if install_test wrong-code y 2>/dev/null; then echo 'Installed with invalid code' >&2; exit 1; fi
@@ -41,3 +42,10 @@ grep -Fxq -- '--user enable --now ai-karilaa.service' "$HOME/calls"
 if command -v systemd-analyze >/dev/null; then
   systemd-analyze --user verify "$service"
 fi
+access="$HOME/.local/lib/ai-karilaa/access.sh"
+flags="${access%/*}/access.env"
+[[ -x "$access" && ! -s "$flags" ]]
+printf 'y\n' | AI_KARILAA_LANGUAGE=uk "$access" >/dev/null
+grep -Fxq 'AI_KARILAA_OPTIONS=--enable-full-access' "$flags"
+printf 'y\n' | AI_KARILAA_LANGUAGE=ru "$access" >/dev/null
+grep -Fxq 'AI_KARILAA_OPTIONS=' "$flags"

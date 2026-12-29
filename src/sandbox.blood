@@ -1,0 +1,72 @@
+namespace karilaa
+
+// Codex applies the OS sandbox. The relay cannot silently substitute a
+// different permission profile or workspace on an already open Auto pipe.
+fn field_str(value: std.json.Value, key: str) -> str {
+    try { value.get(key)?.as_str() ?? "" } catch { _ => "" }
+}
+
+fn project_url(url: str, folder: str, win: bool) -> bool {
+    if !url.starts_with("file:///") { return false }
+    let path = ""
+    let start = if win { 8u64 } else { 7u64 }
+    try { std.enc.push_percent_decode(mut path, url[start..url.len()])? } catch { _ => return false }
+    if win { return path == folder.replace("\\", "/") }
+    path == folder
+}
+
+fn project_scope(scope: std.json.Value, folder: str, win: bool) -> bool {
+    try {
+        let roots = scope.get("workspaceRoots")?
+        roots.len() == 1 && project_url(roots.at(0)?.as_str() ?? "", folder, win)
+            && project_url(field_str(scope, "cwd"), folder, win)
+    } catch { _ => false }
+}
+
+fn auto_packet(packet: std.json.Value, folder: str, win: bool, level: str) -> bool {
+    let method = field_str(packet, "method")
+    match method {
+        "initialize" | "initialized" | "environment/info" | "process/terminate" | "process/writeStdin" |
+        "process/resizePty" | "process/read" | "process/closeStdin" | "fs/getMetadata" => return true,
+        "process/start" => (),
+        _ => if !method.starts_with("fs/") { return false },
+    }
+    try {
+        let sandbox = packet.get("params")?.get("sandbox")?
+        if !project_scope(sandbox, folder, win) { return false }
+        if win && ((level != "mxc" && level != "elevated") || field_str(sandbox, "windowsSandboxLevel") != level) { return false }
+        let context = try { sandbox.get("policyContext")? } catch { _ => sandbox.clone() }
+        if !project_scope(context, folder, win) { return false }
+        let permissions = sandbox.get("permissions")?
+        if field_str(permissions, "type") != "managed" || field_str(permissions, "network") != "restricted" { return false }
+        let fs = permissions.get("file_system")?
+        if field_str(fs, "type") != "restricted" { return false }
+        let rules = fs.get("entries")?
+        if rules.len() != 2 { return false }
+        let read = false
+        let write = false
+        for i in 0u64..2u64 {
+            let entry = rules.at(i)?
+            let path = entry.get("path")?
+            if field_str(path, "type") != "special" { return false }
+            let kind = field_str(path.get("value")?, "kind")
+            let access = field_str(entry, "access")
+            if access == "read" && kind == "minimal" { read = true }
+            if access == "write" && kind == "project_roots" { write = true }
+        }
+        read && write
+    } catch { _ => false }
+}
+
+test "Auto requires the native restricted profile on the paired project" {
+    let raw = "{\"method\":\"process/start\",\"params\":{\"sandbox\":{\"cwd\":\"file:///work%20space\",\"workspaceRoots\":[\"file:///work%20space\"],\"permissions\":{\"type\":\"managed\",\"network\":\"restricted\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"access\":\"read\",\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"minimal\"}}},{\"access\":\"write\",\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"project_roots\"}}}]}}}}}"
+    let value = std.json.Value.parse(raw)?
+    assert auto_packet(value, "/work space", false, "")
+    assert !auto_packet(value, "/other", false, "")
+    assert !auto_packet(std.json.Value.parse(raw.replace("restricted", "enabled"))?, "/work space", false, "")
+    assert !auto_packet(std.json.Value.parse(raw.replace("managed", "disabled"))?, "/work space", false, "")
+    assert !auto_packet(std.json.Value.parse(raw.replace("read", "write"))?, "/work space", false, "")
+    assert !auto_packet(std.json.Value.parse("{\"method\":\"process/start\",\"params\":{\"sandbox\":null}}")?, "/work space", false, "")
+    assert project_url("file:///C:/My%20Project", "C:\\My Project", true)
+    assert !project_url("file://other/C:/My%20Project", "C:\\My Project", true)
+}

@@ -1,0 +1,91 @@
+namespace karilaa
+
+// One ephemeral key pair per client connection. Every browser transfer gets
+// its own ephemeral peer key and session. The relay only sees sealed chunks.
+fn random_secret() -> Option<[u8; 32]> needs { std.sys.Random } {
+    let random = try { std.sys.Random.bytes(32)? } catch { _ => return .None }
+    if random.len() != 32 { return .None }
+    let secret: [u8; 32] = [0; 32]
+    for i in 0u64..32u64 { secret[i] = random[i] }
+    for i in 0u64..32u64 { random[i] = 0 }
+    .Some(move secret)
+}
+
+fn transfer_key(secret: [u8; 32], req: Request, mut key: [u8]) -> bool {
+    if !valid_id(req.session) || req.peer.len() != 44 || key.len != 32 { return false }
+    try {
+        let bytes = std.enc.base64_decode_vec(req.peer, .Standard)?
+        if bytes.len() != 32 { return false }
+        let peer: [u8; 32] = [0; 32]
+        for i in 0u64..32u64 { peer[i] = bytes[i] }
+        let shared = std.crypto.x25519_shared(secret, peer)?
+        defer std.mem.volatile_zero(mut shared)
+        let prk = std.crypto.hkdf_sha256_extract(req.session, shared)
+        defer std.mem.volatile_zero(mut prk)
+        std.crypto.hkdf_sha256_expand_into(prk, "ai-karilaa-file-v1/${req.action}", mut key)?
+        true
+    } catch { _ => false }
+}
+
+fn chunk_aad(offset: u64, end: bool) -> str {
+    let flag = if end { "1" } else { "0" }
+    "$offset/$flag"
+}
+
+fn seal_chunk(secret: [u8; 32], req: Request, plain: [u8], mut reply: Reply) -> bool needs { std.sys.Random } {
+    let key: [u8; 32] = [0; 32]
+    defer std.mem.volatile_zero(mut key)
+    if !transfer_key(secret, req, mut key) { return false }
+    try {
+        let nonce = std.sys.Random.bytes(12)?
+        let sealed = std.bytes.Bytes.new()
+        sealed.push_bytes(nonce)
+        std.crypto.aes_gcm_seal(key, nonce, chunk_aad(req.offset, reply.end), plain, mut sealed)?
+        reply.data = std.enc.base64_str(sealed, .Standard)
+        true
+    } catch { _ => false }
+}
+
+fn open_chunk(secret: [u8; 32], req: Request, sealed: [u8], mut data: std.bytes.Bytes) -> bool {
+    if sealed.len < 28 || sealed.len > CHUNK + 28 { return false }
+    let key: [u8; 32] = [0; 32]
+    defer std.mem.volatile_zero(mut key)
+    if !transfer_key(secret, req, mut key) { return false }
+    try {
+        std.crypto.aes_gcm_open(key, sealed[0..12], chunk_aad(req.offset, req.end), sealed[12..sealed.len], mut data)?
+        true
+    } catch { _ => false }
+}
+
+test "Encrypted uploads bind the browser session, offset, direction and final flag" {
+    let secret: [u8; 32] = [7; 32]
+    let peer: [u8; 32] = [17; 32]
+    let req = Request { action: "upload", session: "00000000-0000-0000-0000-000000000001",
+        peer: std.enc.base64_str(std.crypto.x25519_public(peer), .Standard), end: true }
+    let key: [u8; 32] = [0; 32]
+    assert transfer_key(secret, req, mut key)
+    let nonce: [u8; 12] = [4; 12]
+    let sealed = std.bytes.Bytes.new()
+    sealed.push_bytes(nonce)
+    let sealed_ok = try {
+        std.crypto.aes_gcm_seal(key, nonce, chunk_aad(0, true), "hello", mut sealed)?
+        true
+    } catch { _ => false }
+    assert sealed_ok
+    let data = std.bytes.Bytes.new()
+    assert open_chunk(secret, req, sealed, mut data)
+    assert data.len() == 5
+    req.offset = 1
+    assert !open_chunk(secret, req, sealed, mut data)
+    req.offset = 0
+    req.end = false
+    assert !open_chunk(secret, req, sealed, mut data)
+    req.end = true
+    req.action = "preview"
+    assert !open_chunk(secret, req, sealed, mut data)
+    req.action = "upload"
+    req.session = "00000000-0000-0000-0000-000000000002"
+    assert !open_chunk(secret, req, sealed, mut data)
+    req.peer = "invalid"
+    assert !transfer_key(secret, req, mut key)
+}

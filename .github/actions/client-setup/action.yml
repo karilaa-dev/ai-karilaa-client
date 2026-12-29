@@ -1,5 +1,5 @@
 name: Set up desktop client
-description: Install pinned native build tools and the executor for this runner.
+description: Install pinned native build tools for this runner.
 runs:
   using: composite
   steps:
@@ -10,13 +10,9 @@ runs:
         if (!(Test-Path "$inno\ISCC.exe")) { choco install innosetup -y --no-progress }
         if (!(Test-Path "$inno\ISCC.exe")) { throw 'Inno Setup unavailable' }
         $inno >> $env:GITHUB_PATH
-    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      with:
-        bun-version-file: package.json
     - shell: bash
       run: |
         python3 scripts/install-blood.py
-        bun install --frozen-lockfile --ignore-scripts
     - shell: bash
       run: |
         blood --version

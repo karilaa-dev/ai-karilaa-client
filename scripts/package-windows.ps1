@@ -26,7 +26,7 @@ function New-ClientStage {
     }
     New-Item -ItemType Directory -Force $core | Out-Null
     & "$PSScriptRoot\build-core.ps1" $core
-    if (!(Test-Path "$core\ka-client.exe") -or !(Test-Path "$core\codex.exe")) { throw "Missing client core" }
+    if (!(Test-Path "$core\ka-client.exe")) { throw "Missing client core" }
 
     # ICO can wrap the original website PNGs without re-encoding the logo.
     $writer = [System.IO.BinaryWriter]::new([System.IO.File]::Create($icon))
@@ -66,7 +66,7 @@ function New-ClientStage {
 
 try {
     if ($phase -ne 'Pack') { New-ClientStage }
-    foreach ($file in @($icon, "$files\AI KaRiLaA.exe", "$core\ka-client.exe", "$files\logo.ico", "$core\codex.exe")) {
+    foreach ($file in @($icon, "$files\AI KaRiLaA.exe", "$core\ka-client.exe", "$files\logo.ico")) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing staging file $file" }
     }
     if ($phase -ne 'Stage') {

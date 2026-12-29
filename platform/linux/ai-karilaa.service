@@ -5,6 +5,7 @@ After=network.target
 [Service]
 Type=simple
 Environment=AI_KARILAA_OPTIONS=
+EnvironmentFile=-%h/.local/lib/ai-karilaa/access.env
 ExecStart="%h/.local/lib/ai-karilaa/core/ka-client" run $AI_KARILAA_OPTIONS
 WorkingDirectory=%h/.local/lib/ai-karilaa/core
 UMask=0077

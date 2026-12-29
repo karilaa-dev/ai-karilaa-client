@@ -91,7 +91,22 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let home = state_dir()
         if home.is_empty() { return 1 }
+        if args.len() == 1 && args[0] == "status" {
+            if read_config(home).is_some() { return 0 }
+            return 42
+        }
+        try { std.sys.Fs.make_dir_all(home)? } catch { _ => return 1 }
+        if args.len() == 2 && args[0] == "probe" {
+            if probe_windows(home, args[1]) { return 0 }
+            return 1
+        }
+        let .Some(exe) = check_codex(home) else {
+            std.sys.Stdio.eprintln("Install or update OpenAI Codex CLI (exec-server required). Windows also requires PowerShell.")
+            return 43
+        }
+        if args.len() == 1 && args[0] == "check" { return 0 }
         if args.len() == 1 && args[0] == "setup" {
+            if !save_private(home, "codex.path", exe) { return 1 }
             let fields = try { std.sys.Stdio.read_all_bytes(16384)?.to_str()?.lines() } catch { _ => return 1 }
             if fields.len() != 4 { return 1 }
             let site = fields[0].trim()
@@ -104,12 +119,11 @@ pub fn main() -> u8 {
             }
         }
         let .Some(cfg) = read_config(home) else { return 42 }
-        if args.len() == 1 && args[0] == "status" { return 0 }
         if args.len() < 1 || args[0] != "run" || args.len() > 2 { return 1 }
-        if args.len() == 2 && args[1] != "--disable-auto" { return 1 }
+        if args.len() == 2 && args[1] != "--enable-full-access" { return 1 }
         let delay: i64 = 1
         loop {
-            if connect(home, cfg, args.len() == 1) {
+            if connect(home, cfg, args.len() == 2) {
                 // Forget the revoked token so the next launch offers setup again.
                 if read_config(home) is .Some(current) && current.Token == cfg.Token {
                     std.os.unlink_quiet(join(home, "connection.json"))

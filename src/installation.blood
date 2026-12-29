@@ -1,0 +1,90 @@
+namespace karilaa
+
+// GUI launches and systemd often omit Homebrew or the user's npm prefix.
+// Never resolve a command relative to the project that the website supplied.
+fn installed_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("AI_KARILAA_CODEX") is .Some(path) {
+        if !absolute(path, windows()) { return .None }
+        return std.sys.which(path, .BinaryOnly)
+    }
+    let user = std.sys.Env.var_non_empty(if windows() { "USERPROFILE" } else { "HOME" }) ?? ""
+    let paths: Vec<str> = []
+    if std.sys.which("codex", .BinaryOnly) is .Some(found) { paths.push(found) }
+    let remembered = try { std.sys.Fs.read_text(join(home, "codex.path"))?.trim() } catch { _ => "" }
+    if !remembered.is_empty() { paths.push(remembered) }
+    if windows() {
+        paths.push(join(user, ".local\\bin\\codex.exe"))
+        let roots: Vec<str> = []
+        if std.sys.Env.var_non_empty("APPDATA") is .Some(roaming) { roots.push(join(roaming, "npm")) }
+        for entry in (std.sys.Env.var_non_empty("PATH") ?? "").split(";") {
+            if absolute(entry, true) { roots.push(entry.clone()) }
+        }
+        for root in roots {
+            // npm's .cmd shim needs a shell. Invoke its native Codex binary directly.
+            let modules = join(root, "node_modules\\@openai")
+            let bin = "vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe"
+            for package in ["codex-win32-x64", "codex\\node_modules\\@openai\\codex-win32-x64", "codex"] {
+                paths.push(join(join(modules, package), bin))
+            }
+        }
+    } else {
+        if !user.is_empty() {
+            paths.push(join(user, ".local/bin/codex"))
+            paths.push(join(user, ".npm-global/bin/codex"))
+            paths.push(join(user, ".bun/bin/codex"))
+        }
+        paths.push("/opt/homebrew/bin/codex")
+        paths.push("/usr/local/bin/codex")
+        paths.push("/usr/bin/codex")
+        if std.os.target() is .MacOs {
+            paths.push("/Applications/Codex.app/Contents/Resources/codex")
+            if !user.is_empty() { paths.push(join(user, "Applications/Codex.app/Contents/Resources/codex")) }
+        }
+    }
+    for candidate in paths {
+        if absolute(candidate, windows()) {
+            if std.sys.which(candidate, .BinaryOnly) is .Some(path) { return .Some(move path) }
+        }
+    }
+    .None
+}
+
+fn powershell() -> str needs { std.sys.Env } {
+    join(std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows", "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+}
+
+fn check_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(exe) = installed_codex(home) else { return .None }
+    try {
+        if windows() {
+            let shell = std.sys.command(powershell())
+            shell.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", "exit 0"]
+            shell.timeout_ns = 10000000000
+            let _ = std.sys.Process.run(shell)?
+        }
+        let cmd = executor_command(exe, home)
+        cmd.args = ["exec-server", "--help"]
+        cmd.timeout_ns = 15000000000
+        let output = std.sys.Process.run(cmd)?
+        if !output.stdout.contains("--listen") { return .None }
+        .Some(move exe)
+    } catch { _ => .None }
+}
+
+// Exercise the official Windows sandbox with the user's own Codex home.
+// Never run setup or fall back to unrestricted execution on a failed check.
+fn probe_windows(home: str, mode: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !windows() || (mode != "mxc" && mode != "elevated") { return false }
+    let .Some(exe) = check_codex(home) else { return false }
+    try {
+        let dir = join(home, "sandbox-check")
+        std.sys.Fs.make_dir_all(dir)?
+        let cmd = executor_command(exe, dir)
+        cmd.timeout_ns = 120000000000
+        cmd.args = ["-c", "windows.sandbox=$mode", "sandbox", "--include-managed-config",
+            "--permission-profile", ":workspace", "--", powershell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"]
+        let _ = std.sys.Process.run(cmd)?
+        std.sys.write_text(join(home, "sandbox.txt"), mode)?
+        true
+    } catch { _ => false }
+}

@@ -3,7 +3,7 @@ namespace karilaa
 const CHUNK: u64 = 1048576
 
 @derive(std.Json)
-struct Reply { id: str, ok: bool = false, folder: str = "", data: str = "", end: bool = false }
+struct Reply { id: str, ok: bool = false, folder: str = "", data: str = "", size: u64 = 0, end: bool = false }
 
 fn valid_id(id: str) -> bool {
     if id.len() != 36 { return false }
@@ -36,7 +36,7 @@ fn prepare(home: str, cfg: Config, req: Request) -> Option<str> needs { std.os.L
         }
         let path = std.os.physical_path(req.folder)?
         if !absolute(path, windows()) || (req.action != "prepare" && path != req.folder) { return .None }
-        if (req.mode != "full" || req.action == "write" || req.action == "read") && overlaps(state, path) { return .None }
+        if (req.mode != "full" || (req.action != "prepare" && req.action != "open")) && overlaps(state, path) { return .None }
         let dir = std.os.DirFd.open_dir_nofollow(path)?
         dir.close_quiet()
         .Some(move path)
@@ -69,7 +69,7 @@ fn leaf(path: str) -> str {
     parts[parts.len()-1].clone()
 }
 
-fn read_chunk(req: Request, mut reply: Reply) -> bool needs { std.os.Libc } {
+fn read_chunk(secret: [u8; 32], req: Request, mut reply: Reply) -> bool needs { std.os.Libc, std.sys.Random } {
     if req.limit > CHUNK { return false }
     let .Some(dir) = parent_dir(req, false) else { return false }
     defer dir.close_quiet()
@@ -80,7 +80,9 @@ fn read_chunk(req: Request, mut reply: Reply) -> bool needs { std.os.Libc } {
         let stat = fd.fstat()?
         if std.sys.stat_mode(stat) & 61440 != 32768 || std.sys.stat_size(stat) < 0 { return false }
         let size = std.sys.stat_size(stat).to_u64()
-        if req.offset > size { return false }
+        reply.size = size
+        if req.action == "stat" { return true }
+        if req.offset > size || req.limit == 0 { return false }
         let count = std.num.min(req.limit, size - req.offset)
         let bytes = Vec.zeroed_u8(count)
         let at: u64 = 0
@@ -89,18 +91,17 @@ fn read_chunk(req: Request, mut reply: Reply) -> bool needs { std.os.Libc } {
             if n == 0 { return false }
             at += n
         }
-        reply.data = std.enc.base64_str(bytes, .Standard)
         reply.end = req.offset + count == size
-        true
+        seal_chunk(secret, req, bytes, mut reply)
     } catch { _ => false }
 }
 
 struct Upload {
-    id: str, file: std.os.Fd, dir: std.os.DirFd, tmp: str, path: str, folder: str, offset: u64 = 0,
+    id: str, action: str, peer: str, file: std.os.Fd, dir: std.os.DirFd, tmp: str, path: str, folder: str, offset: u64 = 0,
 }
 
 fn finish_upload(move u: Upload, commit: bool) -> bool needs { Rename, std.os.Libc } {
-    let Upload { file, dir, tmp, path, id: _, folder: _, offset: _ } = move u
+    let Upload { file, dir, tmp, path, id: _, action: _, peer: _, folder: _, offset: _ } = move u
     let replaced = commit && windows() && replace_windows(dir, file, leaf(path))
     let closed = try { std.os.close(move file)?; true } catch { _ => false }
     let saved = replaced || (commit && !windows() && closed && try { dir.rename_at_bytes(tmp, dir, leaf(path))?; true } catch { _ => false })
@@ -109,9 +110,15 @@ fn finish_upload(move u: Upload, commit: bool) -> bool needs { Rename, std.os.Li
     saved
 }
 
-fn put_chunk(mut files: Vec<Upload>, req: Request) -> bool needs { Rename, std.os.Libc } {
-    if !valid_id(req.session) || req.data.len() > 1398104 { return false }
-    let data = try { std.enc.base64_decode_vec(req.data, .Standard)? } catch { _ => return false }
+fn put_chunk(mut files: Vec<Upload>, secret: [u8; 32], req: Request) -> bool needs { Rename, std.os.Libc } {
+    if !valid_id(req.session) || req.data.len() > 1398140 { return false }
+    let raw = try { std.enc.base64_decode_vec(req.data, .Standard)? } catch { _ => return false }
+    let data = std.bytes.Bytes.new()
+    if req.action == "upload" {
+        if !open_chunk(secret, req, raw, mut data) { return false }
+    } else {
+        data.push_bytes(raw)
+    }
     if data.len() > CHUNK || (!req.end && data.len() != CHUNK) { return false }
     let i: u64 = 0
     while i < files.len() && files[i].id != req.session { i += 1 }
@@ -121,10 +128,11 @@ fn put_chunk(mut files: Vec<Upload>, req: Request) -> bool needs { Rename, std.o
         let tmp = ".karilaa-${req.session}.part"
         let flags = std.os.O_CREAT | std.os.O_EXCL | std.os.O_WRONLY | std.os.O_CLOEXEC
         let file = try { dir.open_at_bytes(tmp, flags, 384)? } catch { _ => { dir.close_quiet(); return false } }
-        files.push(Upload { id: req.session.clone(), path: req.path.clone(), folder: req.folder.clone(), file, dir, tmp })
+        files.push(Upload { id: req.session.clone(), action: req.action.clone(), peer: req.peer.clone(),
+            path: req.path.clone(), folder: req.folder.clone(), file, dir, tmp })
     }
     let .Some(u) = files.try_remove(i) else { return false }
-    if u.folder != req.folder || u.path != req.path || u.offset != req.offset { return finish_upload(move u, false) }
+    if u.action != req.action || u.peer != req.peer || u.folder != req.folder || u.path != req.path || u.offset != req.offset { return finish_upload(move u, false) }
     try { std.os.write_all(u.file, data)? } catch { _ => return finish_upload(move u, false) }
     u.offset += data.len()
     if req.end { return finish_upload(move u, true) }

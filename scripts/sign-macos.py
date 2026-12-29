@@ -89,7 +89,7 @@ def sign_app(app, identity):
     main = contents / "MacOS" / metadata["CFBundleExecutable"]
     if not main.is_file() or main.is_symlink():
         raise SystemExit("Missing application executable.")
-    # Resources/core includes the Blood client, Codex and its
+    # Resources/core includes the Blood worker and its
     # helpers. Include new Mach-O binaries and libraries regardless of suffix.
     native = []
     for path in sorted(contents.rglob("*")):
@@ -100,7 +100,7 @@ def sign_app(app, identity):
             identifier = metadata["CFBundleIdentifier"] + "." + name
             sign(path, identity, "--for-notarization", "--binary-identifier", identifier)
             native.append(path)
-    if not {"ka-client", "codex"}.issubset({path.name for path in native}):
+    if not {"ka-client"}.issubset({path.name for path in native}):
         raise SystemExit("Missing native client executables.")
     # Seal resources last, leaving the already signed nested binaries intact.
     sign(app, identity, "--for-notarization", "--shallow")

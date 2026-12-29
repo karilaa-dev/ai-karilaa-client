@@ -33,11 +33,19 @@ jobs:
     timeout-minutes: 30
     env:
       BLOOD_CPU: generic
+      TEST_INSTALLED_CODEX: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/client-setup
+      # Test dependency only. No release or package includes this executable.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/cli-test-cache
       - name: Build the Windows installer and tray
         if: runner.os == 'Windows'
         run: ./scripts/package-windows.ps1

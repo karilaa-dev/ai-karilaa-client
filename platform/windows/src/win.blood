@@ -22,6 +22,10 @@ extern service Win {
         owner: u64, id: u64, instance: u64, data: u64) -> u64 = "CreateWindowExW"
     fn destroy(w: u64) -> i32 = "DestroyWindow"
     fn show(w: u64, cmd: i32) -> i32 = "ShowWindow"
+    fn language() -> u16 = "GetUserDefaultUILanguage"
+    fn ticks() -> u64 = "GetTickCount64"
+    fn enable(w: u64, enabled: i32) -> i32 = "EnableWindow"
+    fn documents(w: u64, folder: i32, token: u64, flags: u32, @ptr mut path: [u16]) -> i32 = "SHGetFolderPathW"
     fn focus(w: u64) -> u64 = "SetFocus"
     fn read(w: u64, @ptr mut buf: [u16], len: i32) -> i32 = "GetWindowTextW"
     fn set(w: u64, @ptr text: [u16]) -> i32 = "SetWindowTextW"
@@ -114,13 +118,13 @@ fn icon_bytes(window: u64, icon: u64) -> std.bytes.Bytes {
     data
 }
 
-fn menu(w: u64, login: bool, disabled: bool) -> u64 needs { Win } {
+fn menu(w: u64, login: bool, full: bool, lang: str) -> u64 needs { Win } {
     let m = Win.menu()
     defer { let _ = Win.free_menu(m) }
-    let _ = Win.append(m, if login { 8 } else { 0 }, 1, wide("Auto start"))
-    let _ = Win.append(m, if disabled { 8 } else { 0 }, 2, wide("Disable Auto mode"))
+    let _ = Win.append(m, if login { 8 } else { 0 }, 1, wide(tr(lang, "Auto start", "Автозапуск", "Автозапуск")))
+    let _ = Win.append(m, if full { 8 } else { 0 }, 2, wide(tr(lang, "Enable full access mode", "Включить полный доступ", "Увімкнути повний доступ")))
     let _ = Win.append(m, 0x800, 0, wide(""))
-    let _ = Win.append(m, 0, 3, wide("Close"))
+    let _ = Win.append(m, 0, 3, wide(tr(lang, "Close", "Закрыть", "Закрити")))
     let point = Point {}
     let _ = Win.cursor(mut point)
     let _ = Win.foreground(w)

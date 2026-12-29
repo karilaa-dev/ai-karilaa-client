@@ -1,4 +1,4 @@
-[Setup]
+﻿[Setup]
 AppId=AI-KaRiLaA-Client
 AppName=AI KaRiLaA
 AppVersion={#Version}
@@ -8,12 +8,24 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\logo.ico
 SetupIconFile={#Icon}
-Compression=lzma2/fast
+Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
 OutputBaseFilename=ai-karilaa-windows-x64-setup
 OutputDir={#Destination}
+
+ShowLanguageDialog=yes
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
+
+[CustomMessages]
+en.Connect=Connect this computer
+ru.Connect=Подключить этот компьютер
+uk.Connect=Підключити цей комп’ютер
 
 [Files]
 Source: "{#Files}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
@@ -22,7 +34,7 @@ Source: "{#Files}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{userprograms}\AI KaRiLaA"; Filename: "{app}\AI KaRiLaA.exe"; IconFilename: "{app}\logo.ico"
 
 [Run]
-Filename: "{app}\AI KaRiLaA.exe"; Description: "Connect this computer"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\AI KaRiLaA.exe"; Parameters: "{language}"; Description: "{cm:Connect}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "AI KaRiLaA"; Flags: dontcreatekey uninsdeletevalue
