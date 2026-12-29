@@ -88,7 +88,7 @@ function New-ClientStage {
     Write-ClientIcon -Path "$files\logo-busy.ico" -Busy
     Push-Location "$root\platform"
     try {
-        blood --frozen pkg fetch
+        blood pkg fetch
         if ($LASTEXITCODE) { throw 'Windows UI dependencies failed' }
         blood --frozen load .
         if ($LASTEXITCODE) { throw 'Windows UI loading failed' }

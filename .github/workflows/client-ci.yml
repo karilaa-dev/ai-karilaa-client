@@ -51,7 +51,8 @@ jobs:
         working-directory: platform
         shell: bash
         run: |
-          blood --frozen pkg fetch
+          blood pkg fetch
+          git diff --exit-code -- package.lock
           blood --frozen load .
           blood --frozen test panel
       - name: Build the Windows installer and tray

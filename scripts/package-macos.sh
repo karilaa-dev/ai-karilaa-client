@@ -46,7 +46,7 @@ iconutil -c icns "$work/Logo.iconset" -o "$resources/Logo.icns"
 export MACOSX_DEPLOYMENT_TARGET=15.0
 (
   cd "$root/platform"
-  blood --frozen pkg fetch
+  blood pkg fetch
   blood --frozen load .
   blood --frozen build status.main --release -o "$contents/MacOS/AI KaRiLaA"
 )
