@@ -99,16 +99,17 @@ struct Upload {
     id: str, file: std.os.Fd, dir: std.os.DirFd, tmp: str, path: str, folder: str, offset: u64 = 0,
 }
 
-fn finish_upload(move u: Upload, commit: bool) -> bool needs { std.os.Libc } {
+fn finish_upload(move u: Upload, commit: bool) -> bool needs { Rename, std.os.Libc } {
     let Upload { file, dir, tmp, path, id: _, folder: _, offset: _ } = move u
+    let replaced = commit && windows() && replace_windows(dir, file, leaf(path))
     let closed = try { std.os.close(move file)?; true } catch { _ => false }
-    let saved = commit && closed && try { dir.rename_at_bytes(tmp, dir, leaf(path))?; true } catch { _ => false }
+    let saved = replaced || (commit && !windows() && closed && try { dir.rename_at_bytes(tmp, dir, leaf(path))?; true } catch { _ => false })
     if !saved { try { dir.unlink_at(tmp, 0)? } catch { _ => () } }
     dir.close_quiet()
     saved
 }
 
-fn put_chunk(mut files: Vec<Upload>, req: Request) -> bool needs { std.os.Libc } {
+fn put_chunk(mut files: Vec<Upload>, req: Request) -> bool needs { Rename, std.os.Libc } {
     if !valid_id(req.session) || req.data.len() > 1398104 { return false }
     let data = try { std.enc.base64_decode_vec(req.data, .Standard)? } catch { _ => return false }
     if data.len() > CHUNK || (!req.end && data.len() != CHUNK) { return false }
@@ -129,4 +130,38 @@ fn put_chunk(mut files: Vec<Upload>, req: Request) -> bool needs { std.os.Libc }
     if req.end { return finish_upload(move u, true) }
     files.push(move u)
     true
+}
+
+// Blood 0.0.26's DirFd.rename_at_bytes returns ENOSYS on Windows. Rename
+// the existing temporary file by handle, relative to the same open parent.
+@target(os: "windows")
+extern service Rename {
+    fn reopen(file: u64, access: u32, share: u32, flags: u32) -> u64 = "ReOpenFile"
+    fn set_file(file: u64, @ptr mut status: [u64], @ptr info: [u8], size: u32, kind: u32) -> u32 = "NtSetInformationFile"
+    fn close(handle: u64) -> i32 = "CloseHandle"
+}
+
+fn replace_windows(dir: std.os.DirFd, file: std.os.Fd, name: str) -> bool needs { Rename } {
+    if std.os.target() is .Windows {
+        let units = std.utf16.utf8_to_utf16(name)
+        if units.len() > 255 { return false }
+        return std.os.with_win32_handle<bool>(dir.borrow(), |parent: u64| -> bool {
+            std.os.with_win32_handle<bool>(file.borrow(), |source: u64| -> bool {
+                {
+                    let handle = Rename.reopen(source, 0x110000, 7, 0)
+                    if handle == std.u64.MAX { return false }
+                    defer { let _ = Rename.close(handle) }
+                    let status = Vec.filled<u64>(2, 0)
+                    let info = std.bytes.Bytes.new()
+                    info.push_u64_le(1)
+                    info.push_u64_le(parent)
+                    info.push_u32_le((units.len() * 2).to_u32())
+                    for c in units { info.push_u16_le(c) }
+                    while info.len() % 8 != 0 { info.push_byte(0) }
+                    Rename.set_file(handle, mut status.items.slice_mut(0,2), info, info.len().to_u32(), 10) == 0
+                }
+            }) ?? false
+        }) ?? false
+    }
+    false
 }

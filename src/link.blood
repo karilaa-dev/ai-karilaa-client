@@ -2,7 +2,7 @@ namespace karilaa
 
 
 fn connect(home: str, cfg: Config, auto: bool) -> bool
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
+    needs { Rename, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
     let enabled = auto
     let headers: Vec<(str, str)> = [("Authorization", "Bearer ${cfg.Token}"), ("X-Client-Protocol", "1")]
     if windows() {
@@ -28,7 +28,7 @@ fn connect(home: str, cfg: Config, auto: bool) -> bool
     revoked
 }
 
-fn finish(id: str, mut children: Vec<Executor>, mut files: Vec<Upload>) needs { std.sys.Process, std.os.Libc } {
+fn finish(id: str, mut children: Vec<Executor>, mut files: Vec<Upload>) needs { Rename, std.sys.Process, std.os.Libc } {
     for i in 0u64..children.len() {
         if children[i].id == id {
             let child = try { children.remove(i)? } catch { _ => return }
@@ -46,7 +46,7 @@ fn finish(id: str, mut children: Vec<Executor>, mut files: Vec<Upload>) needs { 
 }
 
 fn apply(home: str, cfg: Config, req: Request, action: str, mut children: Vec<Executor>, mut files: Vec<Upload>, mut reply: Reply) -> bool
-    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    needs { Rename, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
     if action == "deny" { return false }
     if action == "close" {
         finish(req.session, mut children, mut files)
@@ -66,7 +66,7 @@ fn apply(home: str, cfg: Config, req: Request, action: str, mut children: Vec<Ex
 // One loop owns every pipe and WebSocket. Wait for server heartbeats while
 // idle and interleave bounded pipe reads with messages during live turns.
 fn serve(home: str, cfg: Config, enabled: bool, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
+    needs { Rename, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
     let sessions = Set.new<str>()
     let last = std.sys.Clock.now()
     loop {

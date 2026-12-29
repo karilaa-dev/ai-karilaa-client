@@ -87,7 +87,7 @@ fn enroll(home: str, site: str, name: str, folder: str, code: str) -> bool
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, http.DnsLookup } {
+    provide { Rename, std.sys.Host, std.os.Libc, http.DnsLookup } {
         let args = std.os.args()
         let home = state_dir()
         if home.is_empty() { return 1 }
