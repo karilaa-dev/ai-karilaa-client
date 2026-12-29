@@ -31,7 +31,7 @@ fn absolute(folder: str, windows: bool) -> bool {
 fn local_file(path: str) -> bool {
     if path.len() > 4096 || path.contains("\\") || path.contains(":") { return false }
     for part in std.text.ascii_lower_str(path).split("/") {
-        if part.is_empty() || part == ".." || part == "." { return false }
+        if part.is_empty() || part.ends_with(".") || part.ends_with(" ") { return false }
         if part == ".git" || part == ".codex" || part == ".agents" { return false }
     }
     true
@@ -66,6 +66,8 @@ test "workspace and file scope" {
     assert !local_file("../outside")
     assert !local_file("source/.git/config")
     assert !local_file("C:/work")
+    assert !local_file(".GIT./config")
+    assert !local_file(".CODEX /config.toml")
     assert local_file(".karilaa-files/thread/file.png")
 }
 

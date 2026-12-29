@@ -2,7 +2,7 @@ namespace karilaa
 
 
 fn connect(home: str, cfg: Config, auto: bool) -> bool
-    needs { Rename, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
+    needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
     let enabled = auto
     let headers: Vec<(str, str)> = [("Authorization", "Bearer ${cfg.Token}"), ("X-Client-Protocol", "1")]
     if windows() {
@@ -66,7 +66,7 @@ fn apply(home: str, cfg: Config, req: Request, action: str, mut children: Vec<Ex
 // One loop owns every pipe and WebSocket. Wait for server heartbeats while
 // idle and interleave bounded pipe reads with messages during live turns.
 fn serve(home: str, cfg: Config, enabled: bool, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
-    needs { Rename, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
+    needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
     let sessions = Set.new<str>()
     let last = std.sys.Clock.now()
     loop {
@@ -74,21 +74,22 @@ fn serve(home: str, cfg: Config, enabled: bool, mut conn: http.WsConn, mut child
             if !output(mut children[i], mut conn) { return false }
         }
         let now = std.sys.Clock.now()
-        if now > http.read_deadline(last, 65000) { return false }
+        if now > http.read_deadline(last, 65000) { std.sys.Stdio.eprintln("Heartbeat expired"); return false }
         let until = http.read_deadline(now, if children.is_empty() { 25000 } else { 10 })
         let event = try { conn.next_event(until)? } catch {
             http.WsConnError.Transport(.Timeout {}) => continue,
-            _ => return false,
+            http.WsConnError.Protocol(_) => { std.sys.Stdio.eprintln("Invalid WebSocket frame"); return false },
+            http.WsConnError.Transport(_) => { std.sys.Stdio.eprintln("Could not read the connection"); return false },
         }
         let .Some(ev) = move event else { return false }
         last = std.sys.Clock.now()
         match move ev {
             .Closed(.Clean(.Status { code, reason: _ })) => return code == 4001,
-            .Closed(_) => return false,
+            .Closed(_) => { std.sys.Stdio.eprintln("Connection closed"); return false },
             .Message(.Binary(_)) => return false,
             .Message(.Text(raw)) => {
-                let req = try { std.json.decode<Request>(raw)? } catch { _ => return false }
-                if !valid_id(req.id) || (!req.session.is_empty() && !valid_id(req.session)) { return false }
+                let req = try { std.json.decode<Request>(raw)? } catch { _ => { std.sys.Stdio.eprintln("Malformed request"); return false } }
+                if !valid_id(req.id) || (!req.session.is_empty() && !valid_id(req.session)) { std.sys.Stdio.eprintln("Invalid request identifier"); return false }
                 if req.action == "packet" {
                     if !input(mut children, req.id, raw) { return false }
                     continue
@@ -96,10 +97,12 @@ fn serve(home: str, cfg: Config, enabled: bool, mut conn: http.WsConn, mut child
                 let action = decide(req, enabled, windows(), mut sessions)
                 let reply = Reply { id: req.id.clone() }
                 let ok = apply(home, cfg, req, action, mut children, mut files, mut reply)
+                // Close is a one-way cancellation. The server has no pending reply for it.
+                if action == "close" { continue }
                 if !ok && action == "open" { let _ = sessions.remove(req.session) }
                 reply.ok = ok
                 try { conn.send_text(std.json.encode(reply), http.read_deadline(std.sys.Clock.now(), 15000))? }
-                catch { _ => return false }
+                catch { _ => { std.sys.Stdio.eprintln("Could not send reply"); return false } }
             },
             _ => (),
         }
