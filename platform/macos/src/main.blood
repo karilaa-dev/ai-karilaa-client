@@ -89,6 +89,19 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         let field = input(form, "Website", 4.0, false)
         Cocoa.set_text(field, ns("Test Mac"))
         if string(Cocoa.text(field)) != "Test Mac" { return 1 }
+        let alert = Cocoa.new_obj(Cocoa.alerts())
+        defer Cocoa.release(alert)
+        let _ = Cocoa.button(alert, ns("Cancel"))
+        let button = Cocoa.button(alert, ns("Увімкнути (5)"))
+        let response = Cocoa.tag(button)
+        Cocoa.enabled(button, false)
+        Cocoa.set_alt(button, ns("Увімкнути"))
+        let timer = Cocoa.timer(Cocoa.timers(), 1.0, target, Cocoa.selector(c"tick:"), button, true)
+        for _i in 0u64..5u64 {
+            if Cocoa.is_enabled(button) { return 1 }
+            Cocoa.fire(timer)
+        }
+        if !Cocoa.is_enabled(button) || response != Cocoa.tag(button) || string(Cocoa.button_title(button)) != "Увімкнути" { return 1 }
         Cocoa.perform(menu, 1)
         if !selected(access) || selected(login) || selected(close) { return 1 }
         return 0

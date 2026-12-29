@@ -28,6 +28,8 @@ extern service Cocoa {
     @objc("setSubmenu:") fn submenu(item: Obj, menu: Obj);
     @objc("setKeyEquivalentModifierMask:") fn modifiers(item: Obj, mask: u64);
     @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: Obj, name: Obj, label: Obj) -> Option<Obj>;
+    @objc("isEnabled") fn is_enabled(button: Obj) -> bool;
+    @objc("title") fn button_title(button: Obj) -> Obj;
     @objc("setEnabled:") fn enabled(button: Obj, value: bool);
     @objc("setTitle:") fn caption(button: Obj, value: Obj);
     @objc("setAlternateTitle:") fn set_alt(button: Obj, value: Obj);
@@ -38,6 +40,7 @@ extern service Cocoa {
     @objc("currentRunLoop") fn current_loop(cls: Obj) -> Obj;
     @objc("addTimer:forMode:") fn add_timer(o: Obj, timer: Obj, mode: Obj);
     @objc("userInfo") fn timer_info(timer: Obj) -> Obj;
+    @objc("fire") fn fire(timer: Obj);
     @objc("invalidate") fn stop(timer: Obj);
     @objc("URLWithString:") fn settings_url(cls: Obj, text: Obj) -> Obj;
     @objc("sharedWorkspace") fn workspace(cls: Obj) -> Obj;

@@ -60,16 +60,24 @@ fn full_title(lang: str) -> str {
 pub fn countdown(_sender: u64, _cmd: u64, timer: Obj) {
     provide { Cocoa } {
         let item = Cocoa.timer_info(timer)
-        let remaining = Cocoa.tag(item) - 1
-        Cocoa.mark(item, remaining)
-        let label = Cocoa.alternate(item)
-        if remaining <= 0 {
-            Cocoa.stop(timer)
-            Cocoa.caption(item, label)
-            Cocoa.enabled(item, true)
-        } else {
-            Cocoa.caption(item, ns("${string(label)} ($remaining)"))
+        // NSAlert owns the button tag and uses it for the modal response.
+        // Only advance the expected localized countdown. Fail closed otherwise.
+        let label = string(Cocoa.alternate(item))
+        let current = string(Cocoa.button_title(item))
+        for n in 1u64..6u64 {
+            if current == "$label ($n)" {
+                if n == 1 {
+                    Cocoa.stop(timer)
+                    Cocoa.caption(item, ns(label))
+                    Cocoa.enabled(item, true)
+                } else {
+                    let left = n - 1
+                    Cocoa.caption(item, ns("$label ($left)"))
+                }
+                return
+            }
         }
+        Cocoa.stop(timer)
     }
 }
 
@@ -99,12 +107,11 @@ fn authorize(app: Obj, target: Obj, home: str, lang: str) -> bool needs { Cocoa,
     let button = Cocoa.button(alert, ns("$enable (5)"))
     Cocoa.enabled(button, false)
     Cocoa.set_alt(button, ns(enable))
-    Cocoa.mark(button, 5)
     let timer = Cocoa.timer(Cocoa.timers(), 1.0, target, Cocoa.selector(c"tick:"), button, true)
     Cocoa.add_timer(Cocoa.current_loop(Cocoa.loops()), timer, ns("NSModalPanelRunLoopMode"))
     let response = Cocoa.modal(alert)
     Cocoa.stop(timer)
-    if response != 1001 || Cocoa.tag(button) != 0 { return false }
+    if response != 1001 || !Cocoa.is_enabled(button) { return false }
     if disk_access(home) { return true }
     let access = Cocoa.new_obj(Cocoa.alerts())
     defer Cocoa.release(access)
