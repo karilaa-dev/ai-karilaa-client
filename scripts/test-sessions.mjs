@@ -1,6 +1,6 @@
 // Loopback-only exercise of the native worker, authenticated channel, tray pipe and Codex.
 import assert from "node:assert/strict";
-import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +21,6 @@ const randomKey = () => randomBytes(32).toString("base64");
 const identity = generateKeyPairSync("x25519");
 const serverKey = Buffer.from(identity.publicKey.export({ format: "jwk" }).x, "base64url").toString("base64");
 const invitation = randomBytes(16).toString("hex").toUpperCase();
-const oldToken = randomBytes(32).toString("base64url");
 let peer, shared, pairStatus = 403, pairRequests = 0;
 function channel(context) {
   const derive = role => Buffer.from(hkdfSync("sha256", shared, context, "ai-karilaa/v2/" + role, 32));
@@ -67,8 +66,7 @@ const server = Bun.serve({
       const proposed = link.decode(body.payload);
       assert.equal(proposed.name, "Test computer");
       assert.equal(proposed.code, invitation);
-      assert.equal(proposed.previous, createHmac("sha256", createHash("sha256").update(oldToken).digest())
-        .update(["ai-karilaa/v2/upgrade", invitation, peer].join("/")).digest("hex"));
+      assert.deepEqual(Object.keys(proposed).sort(), ["code", "defaultFolder", "name", "platform"]);
       return Response.json({ payload: link.encode("paired") });
     }
     if (new URL(request.url).pathname === "/api/device/live" && server.upgrade(request, { data: request.headers })) return;
@@ -186,7 +184,7 @@ try {
   writeFileSync(join(process.platform === "linux" ? profile : core, "VERSION"), version);
   mkdirSync(project);
   mkdirSync(state, { recursive: true });
-  const previous = JSON.stringify({ Origin: server.url.origin, Token: oldToken, Folder: project });
+  const previous = JSON.stringify({ Origin: server.url.origin, Folder: project, Key: randomKey(), Peer: randomKey(), Server: randomKey() });
   writeFileSync(config, previous, { mode: 0o600 });
   const env = { ...process.env, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, XDG_CONFIG_HOME: profile,
     CODEX_HOME: join(profile, ".codex"), AI_KARILAA_CODEX: binaries[0] };
@@ -199,7 +197,7 @@ try {
     const proc = Bun.spawn([worker, "setup"], { cwd: profile, env, stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe" });
     const [result, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     assert.equal(result, expected, "Unexpected setup result");
-    assert(!out.includes(oldToken) && !err.includes(oldToken) && !out.includes(code) && !err.includes(code));
+    assert(!out.includes(code) && !err.includes(code));
     if (expected !== 0) assert.equal(readFileSync(config, "utf8"), previous);
   }
   await enroll(server.url.origin + "/wrong", code, 44);
@@ -208,15 +206,19 @@ try {
   await enroll(server.url.origin + "/", code, 48);
   pairStatus = 429;
   await enroll(server.url.origin, code, 51);
+  for (const [http, status] of [[400, 56], [404, 57], [415, 60], [502, 58]]) {
+    pairStatus = http;
+    await enroll(server.url.origin, code, status);
+  }
   pairStatus = 200;
   await enroll(server.url.origin + "/chat/?view=computers", code, 0);
-  assert.equal(pairRequests, 3);
+  assert.equal(pairRequests, 7);
   const paired = JSON.parse(readFileSync(config, "utf8"));
   assert(!("Token" in paired));
   assert.equal(paired.Origin, server.url.origin);
   assert.equal(paired.Peer, peer);
   writeFileSync(join(project, "scope.txt"), peer);
-  console.log("Setup, site and folder recovery, rejected codes, retry and encrypted upgrade pairing passed.");
+  console.log("Setup, site and folder recovery, rejected codes, retry and encrypted pairing passed.");
   if (windows) writeFileSync(join(state, "sandbox.txt"), "mxc");
   function start(pinned = true) {
     const env = { ...process.env, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, XDG_CONFIG_HOME: profile,

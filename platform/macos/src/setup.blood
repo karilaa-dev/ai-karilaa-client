@@ -37,17 +37,24 @@ fn previous_settings(output: str, mut website: str, mut path: str) {
     path = fields[1].clone()
 }
 
+// Only an explicit browser action may submit a blank second line.
+fn setup_input(website: str, pairing: str, computer: str, path: str, manual: bool) -> str {
+    if !manual { return "$website\n\n$computer\n$path\n" }
+    if pairing.contains("\n") || pairing.contains("\r") || pairing.replace("-", "").replace(" ", "").trim().is_empty() { return "" }
+    "$website\n$pairing\n$computer\n$path\n"
+}
+
 fn setup_error(lang: str, status: u8) -> str {
     match status {
         43 => tr(lang, "Check your Codex CLI installation and reopen AI KaRiLaA.",
             "Проверьте установку Codex CLI и снова откройте AI KaRiLaA.",
             "Перевірте встановлення Codex CLI та знову відкрийте AI KaRiLaA."),
-        44 => tr(lang, "Enter the HTTPS address of the website that issued the code.",
-            "Введите HTTPS-адрес сайта, на котором вы получили код.",
-            "Введіть HTTPS-адресу сайту, на якому ви отримали код."),
-        45 => tr(lang, "Copy a fresh K2 code from Settings → Computers → Add new computer. Leave legacy mode off.",
-            "Скопируйте новый код K2 в разделе «Настройки → Компьютеры → Добавить компьютер». Оставьте режим совместимости выключенным.",
-            "Скопіюйте новий код K2 у розділі «Налаштування → Комп’ютери → Додати комп’ютер». Залиште режим сумісності вимкненим."),
+        44 => tr(lang, "Enter the HTTPS address of the website you want to connect to.",
+            "Введите HTTPS-адрес сайта, к которому хотите подключиться.",
+            "Введіть HTTPS-адресу сайту, до якого хочете підключитися."),
+        45 => tr(lang, "Copy a fresh K2 code from Settings → Computers → Add new computer.",
+            "Скопируйте новый код K2 в разделе «Настройки → Компьютеры → Добавить компьютер».",
+            "Скопіюйте новий код K2 у розділі «Налаштування → Комп’ютери → Додати комп’ютер»."),
         46 => tr(lang, "Can’t access this folder. Allow access in System Settings or choose another folder.",
             "Нет доступа к папке. Разрешите доступ в Системных настройках или выберите другую папку.",
             "Немає доступу до папки. Дозвольте доступ у Системних параметрах або виберіть іншу папку."),
@@ -60,12 +67,39 @@ fn setup_error(lang: str, status: u8) -> str {
         49 => tr(lang, "Can’t save the connection. Check free space and write access to ~/Library/Application Support/AI Karilaa.",
             "Не удалось сохранить подключение. Проверьте свободное место и права на запись в ~/Library/Application Support/AI Karilaa.",
             "Не вдалося зберегти підключення. Перевірте вільне місце та права на запис у ~/Library/Application Support/AI Karilaa."),
-        50 => tr(lang, "Couldn’t verify the server’s response. Check the website address before requesting a new code.",
-            "Не удалось проверить ответ сервера. Проверьте адрес сайта, прежде чем запрашивать новый код.",
-            "Не вдалося перевірити відповідь сервера. Перевірте адресу сайту, перш ніж запитувати новий код."),
-        51 => tr(lang, "Too many pairing attempts. Wait a few minutes before trying again.",
-            "Слишком много попыток подключения. Повторите попытку через несколько минут.",
-            "Забагато спроб підключення. Спробуйте ще раз за кілька хвилин."),
+        50 => tr(lang, "The server’s identity could not be verified. Check the website address before trying again.",
+            "Не удалось подтвердить подлинность сервера. Проверьте адрес сайта перед повторной попыткой.",
+            "Не вдалося підтвердити справжність сервера. Перевірте адресу сайту перед повторною спробою."),
+        51 => tr(lang, "Too many pairing attempts (HTTP 429). Wait a few minutes before trying again.",
+            "Слишком много попыток подключения (HTTP 429). Повторите попытку через несколько минут.",
+            "Забагато спроб підключення (HTTP 429). Спробуйте ще раз за кілька хвилин."),
+        52 => tr(lang, "Couldn’t open your browser. Use a code from Settings → Computers on the website.",
+            "Не удалось открыть браузер. Используйте код из раздела «Настройки → Компьютеры» на сайте.",
+            "Не вдалося відкрити браузер. Скористайтеся кодом із розділу «Налаштування → Комп’ютери» на сайті."),
+        53 => tr(lang, "The browser request expired. Use a code or try again in your browser.",
+            "Время ожидания подтверждения истекло. Введите код или повторите попытку в браузере.",
+            "Час очікування підтвердження минув. Введіть код або повторіть спробу в браузері."),
+        54 => tr(lang, "This website doesn’t support browser pairing. Use a code from Settings → Computers.",
+            "Этот сайт не поддерживает подключение через браузер. Используйте код из раздела «Настройки → Компьютеры».",
+            "Цей сайт не підтримує підключення через браузер. Скористайтеся кодом із розділу «Налаштування → Комп’ютери»."),
+        55 => tr(lang, "Couldn’t verify the browser confirmation. Check the website address before connecting with a code.",
+            "Не удалось проверить подтверждение из браузера. Проверьте адрес сайта перед подключением по коду.",
+            "Не вдалося перевірити підтвердження з браузера. Перевірте адресу сайту, перш ніж підключатися за кодом."),
+        56 => tr(lang, "The website rejected the pairing request (HTTP 400). Check the computer name and folder.",
+            "Сайт отклонил запрос на подключение (HTTP 400). Проверьте имя компьютера и папку.",
+            "Сайт відхилив запит на підключення (HTTP 400). Перевірте ім’я комп’ютера й папку."),
+        57 => tr(lang, "Pairing is missing on this website (HTTP 404). Check the website address.",
+            "На этом сайте нет страницы подключения (HTTP 404). Проверьте адрес сайта.",
+            "На цьому сайті немає сторінки підключення (HTTP 404). Перевірте адресу сайту."),
+        58 => tr(lang, "The pairing service is unavailable (HTTP 5xx). Try again later.",
+            "Сервис подключения недоступен (HTTP 5xx). Повторите попытку позже.",
+            "Сервіс підключення недоступний (HTTP 5xx). Повторіть спробу пізніше."),
+        59 => tr(lang, "The server returned an invalid response. Check the website address and server version.",
+            "Сервер вернул некорректный ответ. Проверьте адрес сайта и версию сервера.",
+            "Сервер повернув некоректну відповідь. Перевірте адресу сайту й версію сервера."),
+        60 => tr(lang, "The server rejected the request format (HTTP 415). Check that the server supports this client.",
+            "Сервер не принял формат запроса (HTTP 415). Убедитесь, что сервер поддерживает эту версию клиента.",
+            "Сервер не прийняв формат запиту (HTTP 415). Перевірте, чи підтримує сервер цю версію клієнта."),
         _ => tr(lang, "Couldn’t finish setup. Reopen AI KaRiLaA and try again.",
             "Не удалось завершить настройку. Снова откройте AI KaRiLaA и повторите попытку.",
             "Не вдалося завершити налаштування. Знову відкрийте AI KaRiLaA та повторіть спробу."),
@@ -79,8 +113,13 @@ fn verify_setup() -> bool {
     previous_settings("https://example.invalid\n/Users/Test/Моя папка\n", mut site, mut path)
     previous_settings("malformed\n", mut site, mut path)
     if site != "https://example.invalid" || path != "/Users/Test/Моя папка" { return false }
+    if setup_input(site, "stale", "My Mac", path, false) != "$site\n\nMy Mac\n$path\n" { return false }
+    if setup_input(site, "K2.example", "My Mac", path, true) != "$site\nK2.example\nMy Mac\n$path\n" { return false }
+    for bad in ["", " - ", "bad\ncode"] {
+        if !setup_input(site, bad, "My Mac", path, true).is_empty() { return false }
+    }
     for lang in ["en", "ru", "uk"] {
-        for status in 44u8..52u8 {
+        for status in 43u8..61u8 {
             if setup_error(lang, status) == setup_error(lang, 1) { return false }
         }
     }
@@ -93,6 +132,8 @@ fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
     let website = "https://aitg.karilaa.dev"
     let path = "$home/Documents/AI KaRiLaA"
     let pairing = ""
+    let manual = false
+    let request_full = false
     let defaults = try { std.sys.Process.run(command(exe, "setup-defaults"))?.stdout } catch { _ => "" }
     previous_settings(defaults, mut website, mut path)
     // Read the kernel's local name without asking Foundation to resolve this host.
@@ -102,34 +143,60 @@ fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
         let alert = Cocoa.new_obj(Cocoa.alerts())
         defer Cocoa.release(alert)
         Cocoa.title(alert, ns(tr(lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA")))
-        Cocoa.detail(alert, ns(tr(lang,
+        let instructions = if manual {
+            tr(lang, "Paste the one-time code from Settings → Computers.",
+                "Вставьте одноразовый код из раздела «Настройки → Компьютеры».",
+                "Вставте одноразовий код із розділу «Налаштування → Комп’ютери».")
+        } else {
+            tr(lang, "Open the website and approve this Mac in your browser. No code is needed.",
+                "Откройте сайт и подтвердите подключение этого Mac в браузере. Код не нужен.",
+                "Відкрийте сайт і підтвердьте підключення цього Mac у браузері. Код не потрібен.")
+        }
+        let warning = tr(lang,
             "While active, this app lets the website and potentially its owner run commands and access files. Only pair with a site you trust. Auto uses the Codex sandbox.",
             "Пока клиент работает, сайт и, возможно, его владелец смогут выполнять команды и получать доступ к файлам. Подключайтесь только к доверенному сайту. «Авто» использует песочницу Codex.",
-            "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреному сайту. «Авто» використовує пісочницю Codex.")))
-        let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 208.0 }))
-        let url = input(form, tr(lang, "Website", "Сайт", "Сайт"), 154.0, false)
-        let code = input(form, tr(lang, "K2 code from Settings → Computers", "Код K2 из раздела «Настройки → Компьютеры»", "Код K2 із розділу «Налаштування → Комп’ютери»"), 96.0, true)
+            "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреному сайту. «Авто» використовує пісочницю Codex.")
+        Cocoa.detail(alert, ns("$instructions\n\n$warning"))
+        let height = if manual { 208.0 } else { 150.0 }
+        let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height }))
+        let url = input(form, tr(lang, "Website", "Сайт", "Сайт"), height - 54.0, false)
+        let code: Option<Obj> = .None
+        if manual {
+            let field = input(form, tr(lang, "One-time K2 code", "Одноразовый код K2", "Одноразовий код K2"), 96.0, true)
+            Cocoa.set_text(field, ns(pairing))
+            code = .Some(field)
+        }
         let folder = input(form, tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 38.0, false)
         Cocoa.set_text(url, ns(website))
-        Cocoa.set_text(code, ns(pairing))
         Cocoa.set_text(folder, ns(path))
         let full = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.buttons()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 25.0 }))
         Cocoa.button_type(full, 3)
         Cocoa.caption(full, ns(full_title(lang)))
-        Cocoa.check(full, 0)
+        Cocoa.check(full, if request_full { 1 } else { 0 })
         Cocoa.add(form, full)
         Cocoa.accessory(alert, form)
-        let _ = Cocoa.button(alert, ns(tr(lang, "Connect", "Подключить", "Підключити")))
+        if manual {
+            let _ = Cocoa.button(alert, ns(tr(lang, "Connect with code", "Подключить по коду", "Підключити за кодом")))
+            let _ = Cocoa.button(alert, ns(tr(lang, "Use browser…", "Через браузер…", "Через браузер…")))
+        } else {
+            let _ = Cocoa.button(alert, ns(tr(lang, "Open website", "Открыть сайт", "Відкрити сайт")))
+            let _ = Cocoa.button(alert, ns(tr(lang, "Use a code…", "Ввести код…", "Ввести код…")))
+        }
         let _ = Cocoa.button(alert, ns(tr(lang, "Choose folder…", "Выбрать папку…", "Вибрати папку…")))
         let _ = Cocoa.button(alert, ns(tr(lang, "Language…", "Язык…", "Мова…")))
         let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
         let response = Cocoa.modal(alert)
-        if response < 1000 || response > 1002 { return false }
+        if response < 1000 || response > 1003 { return false }
         website = string(Cocoa.text(url))
-        pairing = string(Cocoa.text(code))
+        if code is .Some(field) {
+            pairing = string(Cocoa.text(field))
+            Cocoa.set_text(field, ns(""))
+        }
         path = string(Cocoa.text(folder))
-        if response == 1002 { choose_language(); continue }
-        if response == 1001 {
+        request_full = Cocoa.state(full) == 1
+        if response == 1001 { manual = !manual; pairing = ""; continue }
+        if response == 1003 { choose_language(); continue }
+        if response == 1002 {
             let panel = Cocoa.panel(Cocoa.panels())
             Cocoa.dirs(panel, true)
             Cocoa.files(panel, false)
@@ -138,17 +205,22 @@ fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
             continue
         }
         if website.is_empty() || website.contains("\n") || website.contains("\r") { notify(setup_error(lang, 44)); continue }
-        if pairing.is_empty() || pairing.contains("\n") || pairing.contains("\r") { notify(setup_error(lang, 45)); continue }
         if !path.starts_with("/") || path.contains("\n") || path.contains("\r") { notify(setup_error(lang, 46)); continue }
-        let allow = Cocoa.state(full) == 1
+        let data = setup_input(website, pairing, computer, path, manual)
+        if data.is_empty() { notify(setup_error(lang, 45)); continue }
+        let allow = request_full
+        request_full = false
         if allow && !authorize(app, target, lang) { continue }
-        let status = progress_code(app, exe, "setup", tr(lang, "Connecting…", "Подключение…", "Підключення…"),
-            "$website\n$pairing\n$computer\n$path\n")
-        Cocoa.set_text(code, ns(""))
+        let label = if manual { tr(lang, "Connecting…", "Подключение…", "Підключення…") }
+            else { tr(lang, "Approve this Mac in your browser…", "Подтвердите подключение в браузере…", "Підтвердьте підключення в браузері…") }
+        let status = progress_code(app, exe, "setup", label, data, .Some(target))
         if status == 0 {
             save("AllowFullAccess", if allow { "yes" } else { "no" })
             return true
         }
+        Cocoa.activate(app, true)
+        if status == 130 { manual = true; pairing = ""; continue }
+        if status >= 52 && status <= 55 { manual = true }
         if status == 45 || status == 48 || status == 49 || status == 50 { pairing = "" }
         notify(setup_error(lang, status))
     }

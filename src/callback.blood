@@ -1,0 +1,98 @@
+namespace karilaa
+
+// The website returns one encrypted invitation through an outbound HTTPS
+// request. The random key is a browser fragment, never a request parameter.
+@derive(std.Json)
+struct CallbackRequest { id: str, start: bool }
+
+fn open_website(site: str, secret: [u8; 32]) -> bool needs { std.sys.Env, std.sys.Process } {
+    if !valid_origin(site) { return false }
+    let address = "$site/chat/?view=computers#connect=${std.enc.hex_str(secret)}"
+    let cmd = std.sys.command(if windows() { powershell() } else if std.os.target() is .MacOs { "/usr/bin/open" } else { "/usr/bin/xdg-open" })
+    if windows() {
+        cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "Start-Process -ErrorAction Stop -FilePath ([Console]::In.ReadLine())"]
+        return try {
+            let options = std.sys.SpawnOptions.piped()
+            options.detached = true
+            options.stdout = .Null
+            options.stderr = .Null
+            let child = std.sys.spawn_io(cmd, options)?
+            try { child.write_all("$address\n")? } catch { _ => { child.abort(); return false } }
+            child.close_stdin()
+            match child.close_exit()? {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+        } catch { _ => false }
+    } else {
+        cmd.args = [address.clone()]
+    }
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd.timeout_ns = 15000000000
+    try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+}
+
+fn callback_code(secret: [u8; 32], payload: str) -> str {
+    if payload.len() != 144 { return "" }
+    try {
+        let bytes = std.enc.base64_decode_vec(payload, .Standard)?
+        if bytes.len() != 108 { return "" }
+        let sealed = bytes.view_of()
+        let plain = std.bytes.Bytes.new()
+        std.crypto.aes_gcm_open(secret, sealed[0..12], "ai-karilaa/pair-callback/v1", sealed[12..sealed.len], mut plain)?
+        plain.to_str()?
+    } catch { _ => "" }
+}
+
+fn poll_browser(site: str, mut code: str) -> u8
+    needs { std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, http.Client } {
+    let .Some(secret) = random_secret() else { return 1 }
+    defer std.mem.volatile_zero(mut secret)
+    let id = std.enc.hex_str(std.crypto.sha256(secret))
+    let timer = std.time.Timer.start()
+    let start = true
+    let retries: u8 = 0
+    while timer.elapsed_ms() < 180000 {
+        let response = try {
+            let req = http.ClientRequest.post("$site/api/device/callback")
+                .with_json_body(std.json.encode(CallbackRequest { id: id.clone(), start }))
+                .with_timeout(http.ClientTimeout { total_ms: 10000 })
+                .with_max_response_bytes(4096)
+                .with_header("X-Client-Protocol", "2")?
+                .with_header("X-Chat-Request", "1")?
+            http.Client.execute(req)?
+        } catch { _ => {
+            if start || retries >= 2 { return 47 }
+            retries += 1
+            std.time.sleep(std.time.seconds(2))
+            continue
+        } }
+        if response.status == 409 { return 53 }
+        if response.status == 429 { return 51 }
+        if response.status != 200 { return 54 }
+        retries = 0
+        let reply = try { response.json<Paired>()? } catch { _ => return 54 }
+        if start {
+            if !reply.payload.is_empty() { return 55 }
+            if !open_website(site, secret) { return 52 }
+            start = false
+        } else if !reply.payload.is_empty() {
+            code = callback_code(secret, reply.payload)
+            if code.len() != 80 { return 55 }
+            return 0
+        }
+        std.time.sleep(std.time.millis(1500))
+    }
+    53
+}
+
+test "authenticated browser callback matches Web Crypto wire format" {
+    let key: [u8; 32] = [7; 32]
+    let other: [u8; 32] = [6; 32]
+    let response = "BQUFBQUFBQUFBQUFqcOpaZDcPnKhNhwxxCzI9RYHSUKynwPGZLHZB71j45eRwBNU8T7WW+BBMZhf50gi1GM8fYFls5wOVM5HchHwn2lOQbz0UMzY9Imp7vPPU+K5bbLGbAqbcJ31pim0iPbR"
+    assert callback_code(key, response) == "K2.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk="
+    assert callback_code(other, response).is_empty()
+    assert callback_code(key, "invalid").is_empty()
+}

@@ -40,10 +40,10 @@ fi
 active=no
 if systemctl --user is-active --quiet "$unit"; then active=yes; fi
 if [[ $update == yes ]]; then
-  [[ -x "$target/core/ka-client" && -f "$units/$unit" ]] ||
+  [[ -x "$target/core/ka-client" && -f "$target/VERSION" && -f "$units/$unit" ]] ||
     fail 'Install AI KaRiLaA first.' 'Сначала установите AI KaRiLaA.' 'Спершу встановіть AI KaRiLaA.'
   # Recheck under the lock in case another update finished during the download.
-  if [[ -f $target/VERSION ]] && [[ $(sort -V "$target/VERSION" "$package/VERSION" | tail -1) == "$(<"$target/VERSION")" ]]; then
+  if [[ $(sort -V "$target/VERSION" "$package/VERSION" | tail -1) == "$(<"$target/VERSION")" ]]; then
     say 'No newer release available.' 'Обновлений нет.' 'Оновлень немає.'
     printf '\n'
     exit 0
@@ -124,7 +124,7 @@ if [[ $update == no ]]; then
 elif "$stage/new/core/ka-client" status; then
   : # This pairing is compatible with the new client.
 else
-  # Only exit 42 indicates missing or legacy credentials. Any other failure
+  # Only exit 42 indicates a missing or invalid pairing. Any other failure
   # leaves the current installation running.
   [[ $? == 42 && $automated == no ]] || exit 1
   needs_pairing=yes
@@ -158,7 +158,7 @@ if [[ $automated == no ]]; then
     AI_KARILAA_LANGUAGE=$language "$target/ai-karilaa" register || printf 'Use %q\n' "$target/ai-karilaa" >&2
   fi
   if [[ $needs_pairing == yes ]]; then
-    say 'The previous pairing has expired. Connect again with' 'Предыдущее подключение устарело. Подключитесь заново через' 'Попереднє підключення застаріло. Підключіться знову через'
+    say 'Connect this computer with' 'Подключите компьютер с помощью' 'Підключіть комп’ютер за допомогою'
     printf ' ai-karilaa pair\n'
   fi
   printf 'ai-karilaa status\nai-karilaa access\nai-karilaa update\nai-karilaa stop\n'

@@ -24,9 +24,8 @@ install_release() (
   if [[ -x "$target/core/ka-client" ]]; then
     action=(--update)
     if [[ ${1:-} == --apply ]]; then action=(--apply); fi
-    # v0.0.1 predates the version file. Its pairing is compatible with updates.
-    installed=0.0.1
-    if [[ -f "$target/VERSION" ]]; then installed=$(<"$target/VERSION"); fi
+    [[ -f "$target/VERSION" ]] || fail 'Missing client version.' 'Отсутствует версия клиента.' 'Відсутня версія клієнта.'
+    installed=$(<"$target/VERSION")
     [[ $installed =~ $version_pattern ]] ||
       fail 'Invalid installed version.' 'Неверная версия клиента.' 'Хибна версія клієнта.'
   elif [[ ${0##*/} == update.sh || ${1:-} == --apply ]]; then
@@ -44,11 +43,6 @@ install_release() (
     printf 'AI KaRiLaA %s. ' "$installed"
     message 'No newer release available.' 'Обновлений нет.' 'Оновлень немає.'
     exit 0
-  fi
-  if [[ $version == 0.0.1 || $version == 0.0.0 ]]; then
-    fail 'This release lacks local Full access controls. Wait for a newer stable release.' \
-      'В этом выпуске нет локального управления полным доступом. Дождитесь нового стабильного выпуска.' \
-      'У цьому випуску немає локального керування повним доступом. Зачекайте на новий стабільний випуск.'
   fi
   printf 'AI KaRiLaA %s (Linux %s)\n' "$version" "$arch"
   if [[ ${1:-} == --check ]]; then exit 0; fi

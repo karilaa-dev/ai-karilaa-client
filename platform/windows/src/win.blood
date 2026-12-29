@@ -66,6 +66,8 @@ extern service Dispatch {
 pub fn window_proc(w: u64, msg: u32, wp: u64, lp: u64) -> u64 {
     provide { Dispatch } {
         if msg == 0x0010 { let _ = Dispatch.post(w, 0x8002, 3, 0); return 0 }
+        // EN_CHANGE from the optional pairing code field.
+        if msg == 0x0111 && wp == 0x0300000c { let _ = Dispatch.post(w, 0x8002, 12, 0); return 0 }
         if msg == 0x0111 && wp < 65536 { let _ = Dispatch.post(w, 0x8002, wp, 0); return 0 }
         if msg == 0x8001 && (lp == 0x0205 || lp == 0x0202) {
             let _ = Dispatch.post(w, 0x8002, 9, 0)

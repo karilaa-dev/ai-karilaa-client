@@ -13,7 +13,6 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/$name/core"
 "$root/scripts/build-core.sh" "$work/$name/core"
 cp "$root/platform/linux/"{ai-karilaa.service,install.sh} "$work/$name/"
-# v0.0.2's updater extracts a fixed set of filenames. Keep it able to upgrade.
 install -m 755 "$root/platform/linux/ai-karilaa" "$work/$name/access.sh"
 cp "$root/VERSION" "$work/$name/"
 install -m 755 "$root/install.sh" "$work/$name/update.sh"

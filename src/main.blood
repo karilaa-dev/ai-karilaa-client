@@ -3,9 +3,7 @@ namespace karilaa
 @derive(std.Json)
 struct Config { Origin: str, Key: str, Server: str, Peer: str, Folder: str }
 @derive(std.Json)
-struct Enrollment { name: str, platform: str, defaultFolder: str, code: str, previous: str }
-@derive(std.Json)
-struct Legacy { Origin: str, Token: str, Folder: str }
+struct Enrollment { name: str, platform: str, defaultFolder: str, code: str }
 @derive(std.Json)
 struct Paired { payload: str }
 @derive(std.Json)
@@ -63,18 +61,6 @@ fn save_private(home: str, name: str, data: str) -> bool needs { std.os.Libc } {
         if !wrote { std.os.unlink_quiet(tmp); return false }
         try { std.os.rename(tmp, join(home, name))?; true } catch { _ => { std.os.unlink_quiet(tmp); false } }
     } catch { _ => false }
-}
-
-// A fresh invitation is mandatory. Prove continuity to the same site
-// without disclosing the old bearer or its database hash.
-fn continuity(home: str, site: str, invitation: str, peer: str) -> str needs { std.sys.Fs } {
-    try {
-        let old = std.json.decode<Legacy>(std.sys.Fs.read_text(join(home, "connection.json"))?)?
-        if setup_origin(old.Origin) != site || old.Token.len() != 43 { return "" }
-        let key = std.crypto.sha256(old.Token)
-        defer std.mem.volatile_zero(mut key)
-        std.enc.hex_str(std.crypto.hmac_sha256(key, "ai-karilaa/v2/upgrade/$invitation/$peer"))
-    } catch { _ => "" }
 }
 
 pub fn main() -> u8 {
@@ -137,7 +123,7 @@ pub fn main() -> u8 {
             let code = fields[1].trim().replace(" ", "").replace("-", "")
             let local = loopback(site)
             provide { http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
-                let status = enroll(home, site, fields[2].trim(), fields[3].trim(), code)
+                let status = setup_computer(home, site, fields[2].trim(), fields[3].trim(), code)
                 if status != 0 { std.sys.Stdio.eprintln(setup_message(status)) }
                 return status
             }

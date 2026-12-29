@@ -12,7 +12,7 @@ export PATH="$testdir/bin:$PATH"
 package="$testdir/AI KaRiLaA"
 mkdir -p "$HOME" "$testdir/bin" "$package/core"
 cp "$root/install.sh" "$package/update.sh"
-echo 0.0.2 > "$package/VERSION"
+echo 0.0.4 > "$package/VERSION"
 cp "$root/platform/linux/"{install.sh,ai-karilaa.service} "$package/"
 # Test the launchers in an isolated prefix, never call real sudo.
 mkdir -p "$testdir/shared"
@@ -48,7 +48,7 @@ cat > "$package/core/ka-client" <<'STUB'
 set -eu
 case $1 in
   setup-defaults) [[ -e "$HOME/saved-settings" ]] || exit 42; cat "$HOME/saved-settings"; exit 0 ;;
-  status) [[ ! -e "$HOME/status-failure" ]] || exit 1; [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" && ! -e "$HOME/legacy" ]] || exit 42; exit 0 ;;
+  status) [[ ! -e "$HOME/status-failure" ]] || exit 1; [[ -f "$XDG_CONFIG_HOME/AI Karilaa/connection.json" ]] || exit 42; exit 0 ;;
   codex-version) echo '0.180.0'; exit 0 ;;
   install-codex) echo updated >> "$HOME/codex-updates"; exit 0 ;;
 esac
@@ -63,8 +63,18 @@ fi
 mapfile -t input
 settings=(https://aitg.karilaa.dev "$HOME/.ai-karilaa")
 if [[ -e "$HOME/saved-settings" ]]; then mapfile -t settings < "$HOME/saved-settings"; fi
-[[ ${#input[@]} == 4 && ${input[0]} == "${settings[0]}" && ${input[1]} == fake-code &&
+[[ ${#input[@]} == 4 && ${input[0]} == "${settings[0]}" &&
    ${input[2]} == "$(uname -n)" && ${input[3]} == "${settings[1]}" && -w "${input[3]}" ]]
+if [[ -z ${input[1]} ]]; then
+  echo browser >> "$HOME/attempts"
+  if [[ -e "$HOME/browser-error" ]]; then
+    echo 'Browser pairing failed' >&2
+    exit "$(<"$HOME/browser-error")"
+  fi
+else
+  echo manual >> "$HOME/attempts"
+  [[ ${input[1]} == K2.test.code ]] || exit 45
+fi
 mkdir -p "$XDG_CONFIG_HOME/AI Karilaa"
 echo setup >> "$HOME/pairings"
 printf 'fake token and %s\n' "${input[3]}" > "$XDG_CONFIG_HOME/AI Karilaa/connection.json"
@@ -97,7 +107,8 @@ chmod +x "$testdir/bin/systemctl" "$package/core/ka-client"
 install_test() {
   printf '%s\n' "" "" "$1" "$2" | "$package/install.sh" > /dev/null
 }
-if install_test fake-code n; then echo 'Installed without consent' >&2; exit 1; fi
+if install_test "" n; then echo 'Installed without consent' >&2; exit 1; fi
+[[ ! -e "$HOME/attempts" ]]
 if install_test wrong-code y 2>/dev/null; then echo 'Installed with invalid code' >&2; exit 1; fi
 [[ ! -e "$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service" ]]
 # The official standalone installer can run only after a failed check and consent.
@@ -113,7 +124,9 @@ if printf 'yes\n' | "$package/install.sh" > /dev/null 2>&1; then exit 1; fi
 [[ -e "$HOME/installed-codex" && ! -e "$HOME/pairings" ]]
 rm "$HOME/broken-codex" "$HOME/installed-codex"
 : > "$HOME/checks"
-printf 'yes\n\n\nfake-code\ny\n' | "$package/install.sh" > /dev/null
+printf 'yes\n\n\n\ny\n' | "$package/install.sh" > "$HOME/install-log"
+grep -Fq 'Press Enter to connect in your browser' "$HOME/install-log"
+[[ $(<"$HOME/attempts") == $'manual\nbrowser' ]]
 [[ $(wc -l < "$HOME/checks") == 2 && -e "$HOME/installed-codex" ]]
 rm "$HOME/need-codex"
 service="$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service"
@@ -125,7 +138,7 @@ cli="$HOME/.local/bin/ai-karilaa"
 # Verify user-only registration and full command parsing from outside the install tree.
 export PATH="$HOME/.local/bin:$PATH"
 [[ $(command -v ai-karilaa) == "$cli" ]]
-[[ $(ai-karilaa --version) == "AI KaRiLaA 0.0.2" && $(ai-karilaa codex version) == '0.180.0' ]]
+[[ $(ai-karilaa --version) == "AI KaRiLaA 0.0.4" && $(ai-karilaa codex version) == '0.180.0' ]]
 status=$(ai-karilaa status)
 [[ $status == *Paired* && $status == *Running* && $status == *'Full access disabled'* && $status == *'Codex 0.180.0'* ]]
 ai-karilaa stop
@@ -145,18 +158,17 @@ ai-karilaa apply-update codex </dev/null >/dev/null
 if command -v systemd-analyze >/dev/null; then
   systemd-analyze --user verify "$service"
 fi
-access="$HOME/.local/lib/ai-karilaa/access.sh"
-flags="${access%/*}/access.env"
-[[ -x "$access" && ! -s "$flags" ]]
+flags="$HOME/.local/lib/ai-karilaa/access.env"
+[[ -f "$flags" && ! -s "$flags" ]]
 printf 'y\n' | AI_KARILAA_LANGUAGE=uk ai-karilaa access >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=--enable-full-access' "$flags"
-printf 'y\n' | AI_KARILAA_LANGUAGE=ru "$access" >/dev/null
+printf 'y\n' | AI_KARILAA_LANGUAGE=ru ai-karilaa access >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=' "$flags"
 
 target=$HOME/.local/lib/ai-karilaa
 updater=$target/update.sh
 pairing=$XDG_CONFIG_HOME/AI\ Karilaa/connection.json
-[[ -x $updater && $(<"$target/VERSION") == 0.0.2 ]]
+[[ -x $updater && $(<"$target/VERSION") == 0.0.4 ]]
 cmp "$updater" "$root/install.sh"
 cp "$pairing" "$testdir/original-pairing"
 printf 'AI_KARILAA_OPTIONS=--enable-full-access\n' > "$flags"
@@ -179,20 +191,20 @@ check_state() {
   cmp "$flags" "$testdir/original-access"
 }
 : > "$HOME/calls"
-export LATEST=0.0.2
+export LATEST=0.0.4
 "$updater" | grep -q 'No newer release'
-LATEST=0.0.1 "$updater" | grep -q 'No newer release'
-if LATEST=0.0.3-beta "$updater" >/dev/null 2>&1; then exit 1; fi
+LATEST=0.0.3 "$updater" | grep -q 'No newer release'
+if LATEST=0.0.5-beta "$updater" >/dev/null 2>&1; then exit 1; fi
 if ARCH=mips "$updater" >/dev/null 2>&1; then exit 1; fi
 make_release 0.0.10
 ai-karilaa update --check | grep -Fq '0.0.10'
 echo corrupt >> "$HOME/assets/ai-karilaa-linux-x86_64.tar.gz"
 if ai-karilaa apply-update client </dev/null >/dev/null 2>&1; then echo "Accepted invalid checksum" >&2; exit 1; fi
-check_state 0.0.2
+check_state 0.0.4
 [[ $(<"$HOME/calls") == "--user is-active --quiet ai-karilaa.service" && -f "$HOME/running" ]]
 make_release 0.0.10
 printf 'n\n' | ai-karilaa update > /dev/null
-check_state 0.0.2
+check_state 0.0.4
 cp "$target/core/ka-client" "$testdir/previous-client"
 cp "$service" "$testdir/previous-service"
 touch "$HOME/fail-once"
@@ -200,11 +212,11 @@ if printf 'y\n' | "$updater" >/dev/null 2>&1; then echo "Missed service failure"
 [[ -f "$HOME/running" && ! -f "$HOME/fail-once" ]]
 cmp "$testdir/previous-client" "$target/core/ka-client"
 cmp "$testdir/previous-service" "$service"
-check_state 0.0.2
+check_state 0.0.4
 touch "$HOME/need-codex" "$HOME/broken-codex"
 if ai-karilaa apply-update client </dev/null > /dev/null; then exit 1; fi
 rm "$HOME/need-codex" "$HOME/broken-codex"
-check_state 0.0.2
+check_state 0.0.4
 ai-karilaa apply-update client </dev/null > /dev/null
 [[ ! -e "$HOME/elevation" ]]
 cmp "$target/core/ka-client" "$package/core/ka-client"
@@ -217,34 +229,46 @@ printf 'y\n' | ARCH=arm64 "$updater" > /dev/null
 check_state 0.1.0
 [[ ! -e "$HOME/running" && ! -e "$HOME/enabled" ]]
 
-# v0.0.1 had no updater, VERSION, local Full access flag or separate Codex CLI.
-rm "$target/VERSION" "$updater" "$flags"
-touch "$target/core/codex"
-printf 'y\n' | ARCH=aarch64 bash "$root/install.sh" > /dev/null
-[[ $(<"$target/VERSION") == 0.1.0 && -x $updater && ! -s "$flags" && ! -e "$target/core/codex" ]]
-cmp "$pairing" "$testdir/original-pairing"
-
-# Legacy credentials cannot be used with signed connections. Never strand a
-# working installation via remote update, or carry Full access to a new pairing.
+# If the new worker cannot verify the saved connection, keep the running
+# client in place. A manual update of an unpaired machine stays stopped.
 touch "$HOME/status-failure" "$HOME/running"
 make_release 0.2.0
 if printf 'y\n' | ai-karilaa update >/dev/null; then exit 1; fi
 [[ -f "$HOME/running" && $(ai-karilaa version) == 'AI KaRiLaA 0.1.0' ]]
 rm "$HOME/status-failure"
-touch "$HOME/legacy"
+rm "$pairing"
 if ai-karilaa apply-update client </dev/null >/dev/null; then exit 1; fi
 [[ -f "$HOME/running" && $(ai-karilaa version) == 'AI KaRiLaA 0.1.0' ]]
 printf 'y\n' | ai-karilaa update > "$HOME/pairing-instructions"
 grep -Fq 'ai-karilaa pair' "$HOME/pairing-instructions"
 [[ ! -f "$HOME/running" && ! -s "$flags" ]]
-rm "$HOME/legacy"
 printf '%s\n' 'https://example.invalid' "$HOME/Saved project" > "$HOME/saved-settings"
 printf 'AI_KARILAA_OPTIONS=--enable-full-access\n' > "$flags"
-printf '\n\nfake-code\ny\n' | ai-karilaa pair > /dev/null
+# Cancellation, browser failures and invalid manual codes leave Full access
+# and the service untouched. The manual fallback uses the same origin and folder.
+for result in 52 53 54 55 56 57 58 59 60; do
+  echo "$result" > "$HOME/browser-error"
+  status=0
+  printf '\n\n\ny\n\n' | ai-karilaa pair > /dev/null 2>"$HOME/error" || status=$?
+  [[ $status == "$result" && $(<"$HOME/error") == 'Browser pairing failed' ]]
+  [[ ! -e "$HOME/running" && -s "$flags" && ! -e "$pairing" ]]
+done
+echo 52 > "$HOME/browser-error"
+status=0
+printf '\n\n\ny\nbad-code\n' | ai-karilaa pair >/dev/null 2>&1 || status=$?
+[[ $status == 45 && ! -e "$HOME/running" && ! -e "$pairing" && -s "$flags" ]]
+: > "$HOME/attempts"
+printf '\n\n\ny\nK2.test.code\n' | ai-karilaa pair > "$HOME/fallback-log" 2>&1
+[[ $(<"$HOME/attempts") == $'browser\nmanual' ]]
+if grep -Fq K2.test.code "$HOME/fallback-log"; then echo 'Displayed a manual code' >&2; exit 1; fi
 [[ -f "$HOME/running" && ! -s "$flags" && $(wc -l < "$HOME/pairings") == 2 ]]
 
 grep -Fq "$HOME/Saved project" "$pairing"
-rm "$HOME/saved-settings"
+# Explicit code bypasses browser startup even on a headless system.
+: > "$HOME/attempts"
+printf '\n\nK2.test.code\ny\n' | env -u DISPLAY -u WAYLAND_DISPLAY ai-karilaa pair >/dev/null
+[[ $(<"$HOME/attempts") == manual && $(wc -l < "$HOME/pairings") == 3 ]]
+rm "$HOME/saved-settings" "$HOME/browser-error"
 
 # Registration must never overwrite existing system or user commands.
 rm "$cli"
@@ -256,12 +280,11 @@ rm "$cli" "$testdir/shared/ai-karilaa"
 
 # Smoke-test the documented curl | bash method with a real pseudo-terminal.
 rm -rf -- "$target" "$XDG_CONFIG_HOME"
-if LATEST=0.0.1 bash "$root/install.sh" > /dev/null 2>&1; then exit 1; fi
 if command -v script >/dev/null; then
   make_release 0.3.0 aarch64
   export BOOTSTRAP="$root/install.sh" ARCH=arm64
   touch "$HOME/deny-elevation"
-  printf 'en\n\n\nfake-code\ny\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > /dev/null
+  printf 'en\n\n\nK2.test.code\ny\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > /dev/null
   [[ -x $updater && -f "$HOME/running" && $(<"$target/VERSION") == 0.3.0 ]]
   [[ -x "$cli" && ! -e "$testdir/shared/ai-karilaa" && -f "$HOME/elevation" ]]
   rm "$HOME/deny-elevation" "$cli"

@@ -87,6 +87,16 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         Cocoa.set_text(secret, ns(sample))
         if string(Cocoa.text(field)) != "https://example.invalid" || sample.len() != 80 || string(Cocoa.text(secret)) != sample { return 1 }
         if !verify_setup() { return 1 }
+        let waiting = progress_panel("Approve this Mac in your browser…", .Some(target), "uk")
+        defer dismiss_progress(waiting)
+        Cocoa.start_animation(waiting.spinner, 0)
+        let .Some(cancel) = waiting.cancel else { return 1 }
+        if !Cocoa.is_enabled(cancel) || string(Cocoa.button_title(cancel)) != "Скасувати" || selected(cancel) { return 1 }
+        Cocoa.perform_click(cancel, 0)
+        if !selected(cancel) || selected(cancel) { return 1 }
+        let updating = progress_panel("Updating…", .None, "en")
+        defer dismiss_progress(updating)
+        if updating.cancel.is_some() { return 1 }
         let alert = Cocoa.new_obj(Cocoa.alerts())
         defer Cocoa.release(alert)
         let _ = Cocoa.button(alert, ns("Cancel"))

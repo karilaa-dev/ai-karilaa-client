@@ -30,20 +30,20 @@ fn documents() -> str needs { Win, std.sys.Env } {
 }
 
 fn check(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
-    if !invoke(core(base, "shell"), "") {
+    if !invoke(core(base, "shell")) {
         let _ = Win.alert(w, wide(tr(lang,
             "Windows PowerShell is required. Enable it, then reopen AI KaRiLaA.",
             "Нужен Windows PowerShell. Включите его и снова откройте AI KaRiLaA.",
             "Потрібен Windows PowerShell. Увімкніть його й знову відкрийте AI KaRiLaA.")), wide("AI KaRiLaA"), 48)
         return false
     }
-    if invoke(core(base, "check"), "") { return true }
+    if invoke(core(base, "check")) { return true }
     if Win.alert(w, wide(tr(lang,
         "A working OpenAI Codex CLI with exec-server is required. Install or update it now using OpenAI’s official installer?",
         "Нужен Codex CLI с поддержкой exec-server. Установить или обновить его официальным установщиком OpenAI?",
         "Потрібен Codex CLI з підтримкою exec-server. Установити або оновити його офіційним інсталятором OpenAI?")),
         wide("AI KaRiLaA"), 0x124) != 6 { return false }
-    if invoke(core(base, "install-codex"), "") && invoke(core(base, "check"), "") { return true }
+    if invoke(core(base, "install-codex")) && invoke(core(base, "check")) { return true }
     let _ = Win.alert(w, wide(tr(lang,
         "Codex is still unavailable. Check your connection or install the official Codex CLI manually, then reopen AI KaRiLaA.",
         "Codex недоступен. Проверьте соединение или установите официальный Codex CLI вручную и снова откройте AI KaRiLaA.",
@@ -51,33 +51,67 @@ fn check(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
     false
 }
 
-fn probe(base: str, mode: str) -> bool needs { std.sys.Process } {
-    let cmd = core(base, "probe")
-    cmd.args.push(mode.clone())
-    invoke(cmd, "")
+@derive(Copy)
+enum SetupResult { Exit { code: u8 }, Cancel, Close }
+
+// Keep dispatching window messages during both the sandbox test and browser approval.
+// Only the setup worker waits for the callback. Its browser must outlive cancellation.
+fn setup_task(w: u64, cmd: std.sys.Command, input: str, browser: bool) -> SetupResult
+    needs { Win, std.sys.Process, std.sys.Clock } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stdout = .Null
+    options.stderr = .Null
+    options.detached = browser
+    let child = try { std.sys.spawn_io(cmd, options)? } catch { _ => return .Exit { code: 1 } }
+    if !input.is_empty() {
+        try { child.write_all(input)? } catch { _ => { child.abort(); return .Exit { code: 1 } } }
+    }
+    child.close_stdin()
+    loop {
+        let status = try { child.try_wait()? } catch { _ => { child.abort(); return .Exit { code: 1 } } }
+        if status is .Some(exit) {
+            child.abort()
+            let code = match exit { .Code { code } => code, _ => 1 }
+            return .Exit { code }
+        }
+        let action = poll(w, true)
+        if action == 3 { child.abort(); return .Close }
+        if action == 2 { child.abort(); return .Cancel }
+        std.time.sleep(std.time.millis(30))
+    }
 }
 
-fn sandbox(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
-    if probe(base, "mxc") { return true }
+fn probe(w: u64, base: str, mode: str) -> SetupResult needs { Win, std.sys.Process, std.sys.Clock } {
+    let cmd = core(base, "probe")
+    cmd.args.push(mode.clone())
+    setup_task(w, cmd, "", false)
+}
+
+fn sandbox(w: u64, base: str, lang: str) -> SetupResult needs { Win, std.sys.Process, std.sys.Clock } {
+    let mxc = probe(w, base, "mxc")
+    let .Exit { code: mxc_status } = mxc else { return mxc }
+    if mxc_status == 0 { return mxc }
     if Win.alert(w, wide(tr(lang,
         "MXC is unavailable. Codex may request administrator permission to create restricted users and firewall rules for the legacy Windows sandbox. Continue?",
         "MXC недоступна. Для настройки песочницы Codex может запросить права администратора, создать ограниченные учётные записи и правила брандмауэра. Продолжить?",
-        "MXC недоступна. Для налаштування пісочниці Codex може запитати права адміністратора, створити обмежені облікові записи та правила брандмауера. Продовжити?")), wide("AI KaRiLaA"), 0x124) != 6 { return false }
-    if probe(base, "elevated") { return true }
+        "MXC недоступна. Для налаштування пісочниці Codex може запитати права адміністратора, створити обмежені облікові записи та правила брандмауера. Продовжити?")), wide("AI KaRiLaA"), 0x124) != 6 { return .Cancel }
+    let elevated = probe(w, base, "elevated")
+    let .Exit { code: elevated_status } = elevated else { return elevated }
+    if elevated_status == 0 { return elevated }
     let _ = Win.alert(w, wide(tr(lang, "The Codex sandbox could not start. Check your system policy.",
         "Не удалось запустить песочницу Codex. Проверьте системные политики.",
         "Не вдалося запустити пісочницю Codex. Перевірте системні політики.")), wide("AI KaRiLaA"), 48)
-    false
+    .Cancel
 }
 
 fn pairing_error(lang: str, status: u8) -> str {
     match status {
-        44 => tr(lang, "Enter the HTTPS address of the website that issued your code.",
-            "Укажите HTTPS-адрес сайта, на котором вы получили код.",
-            "Укажіть HTTPS-адресу сайту, на якому ви отримали код."),
-        45 => tr(lang, "In Settings → Computers, turn off “Pair a v0.0.2 client” and copy a fresh K2 code. Paste the entire code.",
-            "В разделе «Настройки → Компьютеры» отключите «Подключить клиент v0.0.2» и скопируйте новый код K2. Вставьте его целиком.",
-            "У розділі «Налаштування → Комп’ютери» вимкніть «Під’єднати клієнт v0.0.2» і скопіюйте новий код K2. Вставте його повністю."),
+        44 => tr(lang, "Enter the HTTPS address of the website you want to connect to.",
+            "Укажите HTTPS-адрес сайта для подключения.",
+            "Укажіть HTTPS-адресу сайту для підключення."),
+        45 => tr(lang, "Copy a fresh K2 code from Settings → Computers. Paste the entire code or clear the field to connect in your browser.",
+            "Скопируйте новый код K2 в разделе «Настройки → Компьютеры». Вставьте его целиком или очистите поле для подключения через браузер.",
+            "Скопіюйте новий код K2 у розділі «Налаштування → Комп’ютери». Вставте його повністю або очистьте поле для підключення через браузер."),
         46 => tr(lang, "Cannot open the default folder. Check its permissions or choose another folder.",
             "Не удалось открыть папку по умолчанию. Проверьте права доступа или выберите другую папку.",
             "Не вдалося відкрити типову папку. Перевірте права доступу або виберіть іншу папку."),
@@ -96,6 +130,33 @@ fn pairing_error(lang: str, status: u8) -> str {
         51 => tr(lang, "Too many pairing attempts. Wait a minute before trying again.",
             "Слишком много попыток подключения. Повторите попытку через минуту.",
             "Забагато спроб підключення. Спробуйте ще раз за хвилину."),
+        52 => tr(lang, "Couldn’t open your browser. Open Settings → Computers on the website and paste a K2 code here.",
+            "Не удалось открыть браузер. На сайте откройте «Настройки → Компьютеры» и вставьте сюда код K2.",
+            "Не вдалося відкрити браузер. На сайті відкрийте «Налаштування → Комп’ютери» та вставте сюди код K2."),
+        53 => tr(lang, "The three-minute approval window expired. Try again or paste a K2 code.",
+            "Три минуты на подтверждение истекли. Повторите попытку или вставьте код K2.",
+            "Три хвилини на підтвердження минули. Спробуйте ще раз або вставте код K2."),
+        54 => tr(lang, "This website doesn’t support browser pairing. Paste a K2 code from Settings → Computers.",
+            "Этот сайт не поддерживает подключение через браузер. Вставьте код K2 из раздела «Настройки → Компьютеры».",
+            "Цей сайт не підтримує підключення через браузер. Вставте код K2 із розділу «Налаштування → Комп’ютери»."),
+        55 => tr(lang, "Couldn’t verify the browser confirmation. Check the website address and start a new pairing.",
+            "Не удалось проверить подтверждение из браузера. Проверьте адрес сайта и начните подключение заново.",
+            "Не вдалося перевірити підтвердження з браузера. Перевірте адресу сайту та почніть підключення знову."),
+        56 => tr(lang, "The website rejected this computer or folder. Check the computer name and choose a valid folder.",
+            "Сайт отклонил компьютер или папку. Проверьте имя компьютера и выберите допустимую папку.",
+            "Сайт відхилив комп’ютер або папку. Перевірте назву комп’ютера та виберіть дозволену папку."),
+        57 => tr(lang, "The website has no pairing endpoint (404). Check the address and server version.",
+            "На сайте не найден адрес для подключения (404). Проверьте адрес сайта и версию сервера.",
+            "На сайті не знайдено адресу для підключення (404). Перевірте адресу сайту та версію сервера."),
+        58 => tr(lang, "The pairing service is temporarily unavailable. Please try again later.",
+            "Сервис подключения временно недоступен. Повторите попытку позже.",
+            "Сервіс підключення тимчасово недоступний. Спробуйте пізніше."),
+        59 => tr(lang, "The server sent a malformed response. Check the website address and server configuration.",
+            "Сервер прислал некорректный ответ. Проверьте адрес сайта и настройки сервера.",
+            "Сервер надіслав некоректну відповідь. Перевірте адресу сайту й налаштування сервера."),
+        60 => tr(lang, "The server rejected the request format (415). Check that the website supports this client version.",
+            "Сервер отклонил формат запроса (415). Проверьте, поддерживает ли сайт эту версию клиента.",
+            "Сервер відхилив формат запиту (415). Перевірте, чи підтримує сайт цю версію клієнта."),
         _ => tr(lang, "Pairing failed. Reopen AI KaRiLaA and try again.",
             "Не удалось подключиться. Перезапустите AI KaRiLaA и повторите попытку.",
             "Не вдалося підключитися. Перезапустіть AI KaRiLaA і спробуйте ще раз."),
@@ -115,47 +176,82 @@ fn setup(w: u64, base: str, state: str, lang: str) -> bool
         "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреним сайтам."), 0, 0, 20, 18, 458, 64)
     let _ = field(w, "STATIC", tr(lang, "Website", "Сайт", "Сайт"), 0, 0, 20, 84, 450, 20)
     let url = field(w, "EDIT", website, 11, 0x810080, 20, 106, 454, 26)
-    let _ = field(w, "STATIC", tr(lang, "One-time code from Settings → Computers", "Код из раздела «Настройки → Компьютеры»", "Код із розділу «Налаштування → Комп’ютери»"), 0, 0, 20, 145, 450, 20)
-    let code = field(w, "EDIT", "", 12, 0x8100a0, 20, 167, 454, 26)
+    let _ = field(w, "STATIC", tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 0, 0, 20, 145, 450, 20)
+    let folder = field(w, "EDIT", path, 14, 0x810080, 20, 167, 344, 26)
+    let browse = field(w, "BUTTON", tr(lang, "Browse…", "Обзор…", "Огляд…"), 4, 0x10000, 374, 166, 100, 28)
+    let _ = field(w, "STATIC", tr(lang, "Manual pairing code (optional)", "Код для ручного подключения (необязательно)",
+        "Код для ручного підключення (необов’язково)"), 0, 0, 20, 206, 450, 20)
+    let code = field(w, "EDIT", "", 12, 0x8100a0, 20, 228, 454, 26)
+    let hint = tr(lang,
+        "Confirm in your browser or paste a K2 code from Settings → Computers. Auto uses the Codex sandbox. Full access starts off.",
+        "Подтвердите в браузере или вставьте код K2 из раздела «Настройки → Компьютеры». «Авто» использует песочницу Codex. Полный доступ выключен.",
+        "Підтвердьте в браузері або вставте код K2 із розділу «Налаштування → Комп’ютери». «Авто» використовує пісочницю Codex. Повний доступ вимкнено.")
+    let message = field(w, "STATIC", hint, 0, 0, 20, 269, 454, 66)
+    let cancel_label = tr(lang, "Cancel", "Отмена", "Скасувати")
+    let cancel = field(w, "BUTTON", cancel_label, 2, 0x10000, 70, 339, 169, 32)
+    let connect = tr(lang, "Connect in browser", "Подключить в браузере", "Підключити в браузері")
+    let manual = tr(lang, "Connect with code", "Подключить по коду", "Підключити за кодом")
+    let button = field(w, "BUTTON", connect, 1, 0x10001, 249, 339, 225, 32)
     let name = std.sys.Env.var_non_empty("COMPUTERNAME") ?? "Windows PC"
-    let _ = field(w, "STATIC", tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 0, 0, 20, 206, 450, 20)
-    let folder = field(w, "EDIT", path, 14, 0x810080, 20, 228, 344, 26)
-    let _ = field(w, "BUTTON", tr(lang, "Browse…", "Обзор…", "Огляд…"), 4, 0x10000, 374, 227, 100, 28)
-    let _ = field(w, "STATIC", tr(lang, "Auto uses the Codex sandbox. PowerShell and OpenAI Codex CLI are required. Full access starts off.",
-        "«Авто» использует песочницу Codex. Нужны PowerShell и OpenAI Codex CLI. Полный доступ выключен.",
-        "«Авто» використовує пісочницю Codex. Потрібні PowerShell й OpenAI Codex CLI. Повний доступ вимкнено."), 0, 0, 20, 272, 454, 62)
-    let _ = field(w, "BUTTON", tr(lang, "Cancel", "Отмена", "Скасувати"), 3, 0x10000, 211, 339, 118, 32)
-    let connect = tr(lang, "Connect", "Подключить", "Підключити")
-    let button = field(w, "BUTTON", connect, 1, 0x10001, 339, 339, 135, 32)
+    let controls = [url, folder, browse, code, button]
     let _ = Win.show(w, 5)
-    let _ = Win.focus(code)
+    let _ = Win.focus(button)
+    let tested = false
     loop {
         let action = poll(w, true)
         if action == 3 || action == 2 { return false }
         if action == 4 {
             if choose(w) is .Some(path) { let _ = Win.set(folder, wide(path)) }
         }
+        if action == 12 {
+            let _ = Win.set(button, wide(if text(code).is_empty() { connect.clone() } else { manual.clone() }))
+        }
         if action == 1 {
-            if text(url).is_empty() || text(code).is_empty() || text(folder).is_empty() {
-                let _ = Win.alert(w, wide(tr(lang, "Fill in all three fields.", "Заполните все поля.", "Заповніть усі поля.")), wide("AI KaRiLaA"), 48)
+            if text(url).is_empty() || text(folder).is_empty() {
+                let _ = Win.alert(w, wide(tr(lang, "Enter the website and default folder.",
+                    "Укажите сайт и папку по умолчанию.", "Укажіть сайт і типову папку.")), wide("AI KaRiLaA"), 48)
                 continue
             }
-            let _ = Win.set(button, wide(tr(lang, "Checking…", "Проверка…", "Перевірка…")))
-            if sandbox(w, base, lang) {
-                let input = "${text(url)}\n${text(code)}\n$name\n${text(folder)}\n"
-                let status = invoke_status(core(base, "setup"), input)
-                if status == 0 {
-                    try {
-                        std.sys.write_text(at(state, "language.txt"), lang)?
-                        std.sys.write_text(at(state, "tray.txt"), "")?
-                    } catch { _ => return false }
-                    let _ = Win.set(code, wide(""))
-                    let _ = Win.show(w, 0)
-                    return true
-                }
-                let _ = Win.alert(w, wide(pairing_error(lang, status)), wide("AI KaRiLaA"), 48)
+            let pairing = text(code)
+            let browser = pairing.is_empty()
+            let input = "${text(url)}\n$pairing\n$name\n${text(folder)}\n"
+            for control in controls { let _ = Win.enable(control, 0) }
+            let _ = Win.focus(cancel)
+            if !tested {
+                let _ = Win.set(button, wide(tr(lang, "Checking sandbox…", "Проверка песочницы…", "Перевірка пісочниці…")))
+                let result = sandbox(w, base, lang)
+                if result is .Close { return false }
+                tested = result is .Exit { code: 0 }
             }
-            let _ = Win.set(button, wide(connect))
+            if tested {
+                if browser {
+                    let _ = Win.set(message, wide(tr(lang,
+                        "Approve the connection on the website within three minutes. To stop waiting, choose “Use a code”.",
+                        "Подтвердите подключение на сайте в течение трёх минут. Чтобы прекратить ожидание, нажмите «Ввести код».",
+                        "Підтвердьте підключення на сайті протягом трьох хвилин. Щоб припинити очікування, виберіть «Ввести код».")))
+                    let _ = Win.set(cancel, wide(tr(lang, "Use a code", "Ввести код", "Ввести код")))
+                }
+                let _ = Win.set(button, wide(tr(lang, "Connecting…", "Подключение…", "Підключення…")))
+                let result = setup_task(w, core(base, "setup"), input, browser)
+                if result is .Close { return false }
+                if result is .Exit { code: status } {
+                    if status == 0 {
+                        try {
+                            std.sys.write_text(at(state, "language.txt"), lang)?
+                            std.sys.write_text(at(state, "tray.txt"), "")?
+                        } catch { _ => return false }
+                        let _ = Win.set(code, wide(""))
+                        let _ = Win.show(w, 0)
+                        return true
+                    }
+                    let _ = Win.alert(w, wide(pairing_error(lang, status)), wide("AI KaRiLaA"), 48)
+                }
+            }
+            for control in controls { let _ = Win.enable(control, 1) }
+            let _ = Win.set(message, wide(hint))
+            let _ = Win.set(cancel, wide(cancel_label))
+            let _ = Win.set(button, wide(if browser { connect.clone() } else { manual.clone() }))
+            let _ = Win.focus(code)
         }
         std.time.sleep(std.time.millis(20))
     }

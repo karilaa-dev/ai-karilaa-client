@@ -72,7 +72,7 @@ full_enabled() {
 }
 
 pair() {
-  local server code folder name allow saved
+  local server code folder name allow saved status
   local default_server=https://aitg.karilaa.dev default_folder=$HOME/.ai-karilaa
   local -a defaults
   if saved=$(./core/ka-client setup-defaults </dev/null) && [[ -n $saved ]]; then
@@ -83,9 +83,9 @@ pair() {
       default_folder=${defaults[1]}
     fi
   fi
-  say 'Open Settings → Computers on your website. Use your own code only. While active, this client lets the site and potentially its owner read files and run commands on this computer. Auto uses the Codex sandbox. Full access is off by default.' \
-      'Откройте «Настройки → Компьютеры» на сайте. Используйте только свой код. Пока клиент работает, сайт и, возможно, его владелец смогут читать файлы и выполнять команды на компьютере. «Авто» использует песочницу Codex. Полный доступ по умолчанию выключен.' \
-      'Відкрийте «Налаштування → Комп’ютери» на сайті. Використовуйте тільки власний код. Поки клієнт працює, сайт і, можливо, його власник зможуть читати файли й виконувати команди на комп’ютері. «Авто» використовує пісочницю Codex. Повний доступ типово вимкнено.'
+  say 'Only connect to a trusted website using your own account. While active, this client lets the site and potentially its owner read files and run commands on this computer. Auto uses the Codex sandbox. Full access is off by default.' \
+      'Подключайте только свой аккаунт на сайте, которому доверяете. Пока клиент работает, сайт и, возможно, его владелец смогут читать файлы и выполнять команды на компьютере. «Авто» использует песочницу Codex. Полный доступ по умолчанию выключен.' \
+      'Підключайте лише власний обліковий запис на сайті, якому довіряєте. Поки клієнт працює, сайт і, можливо, його власник зможуть читати файли й виконувати команди на комп’ютері. «Авто» використовує пісочницю Codex. Повний доступ типово вимкнено.'
   printf '\n'
   read -r -p "$(say 'Website' 'Сайт' 'Сайт') [$default_server]: " server
   server=${server:-"$default_server"}
@@ -93,7 +93,11 @@ pair() {
   folder=${folder:-"$default_folder"}
   name=$(uname -n)
   [[ "$folder" == /* && "$folder" != / ]] || fail 'Use an absolute folder path.' 'Укажите абсолютный путь к папке.' 'Укажіть абсолютний шлях до папки.'
-  read -r -s -p "$(say 'One-time code' 'Одноразовый код' 'Одноразовий код'): " code
+  say 'Press Enter to connect in your browser. On a computer without a browser, paste a one-time K2 code from Settings → Computers.' \
+      'Нажмите Enter для подключения через браузер. Если браузера нет, вставьте одноразовый код K2 из раздела «Настройки → Компьютеры».' \
+      'Натисніть Enter для підключення через браузер. Якщо браузера немає, вставте одноразовий код K2 з розділу «Налаштування → Комп’ютери».'
+  printf '\n'
+  read -r -s -p "$(say 'K2 code (optional)' 'Код K2 (необязательно)' 'Код K2 (необов’язково)'): " code
   printf '\n'
   if systemctl --user is-active --quiet "$unit"; then
     say 'The running client and its tasks will stop.' 'Клиент и его задачи будут остановлены.' 'Клієнт і його завдання буде зупинено.'
@@ -104,7 +108,20 @@ pair() {
   mkdir -p -- "$folder"
   folder=$(cd -- "$folder" && pwd -P)
   [[ -w "$folder" && -x "$folder" ]] || fail 'Folder needs write access.' 'Нужна запись в папку.' 'Потрібен запис до папки.'
-  printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup)
+  if [[ -z $code ]]; then
+    say 'Approve the connection on the website within three minutes.' \
+        'Подтвердите подключение на сайте в течение трёх минут.' \
+        'Підтвердьте підключення на сайті протягом трьох хвилин.'
+    printf '\n'
+  fi
+  printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup) || {
+    status=$?
+    [[ -z $code && $status -ge 52 && $status -le 55 ]] || return "$status"
+    read -r -s -p "$(say 'Paste a K2 code or press Enter to cancel' 'Вставьте код K2 или нажмите Enter для отмены' 'Вставте код K2 або натисніть Enter для скасування'): " code || return "$status"
+    printf '\n'
+    [[ -n $code ]] || return "$status"
+    printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup)
+  }
   unset code
   install -m 600 /dev/null access.env
 }
@@ -148,9 +165,6 @@ update_codex() {
   systemctl --user try-restart "$unit"
 }
 
-# v0.0.2 extracts only access.sh, update.sh and the original installer files.
-# Keep its access shortcut when invoked without a subcommand.
-if [[ ${0##*/} == access.sh && $# == 0 ]]; then set -- access; fi
 if [[ $# == 0 ]]; then set -- help; fi
 if [[ $# == 1 ]]; then
   case "$1" in

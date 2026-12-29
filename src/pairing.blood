@@ -26,16 +26,11 @@ fn setup_origin(input: str) -> str {
     origin
 }
 
-// Expose only the two editable fields. The old credential stays in the
-// worker so a fresh K2 invitation can preserve the registration.
+// Never pass credentials to the UI.
 fn setup_defaults(home: str) -> str needs { std.sys.Fs } {
-    try {
-        let json = std.json.Value.parse(std.sys.Fs.read_text(join(home, "connection.json"))?)?
-        let site = field_str(json, "Origin")
-        let folder = field_str(json, "Folder")
-        if !valid_origin(site) || has_controls(folder) || !absolute(folder, windows()) { return "" }
-        "$site\n$folder\n"
-    } catch { _ => "" }
+    let .Some(cfg) = read_config(home) else { return "" }
+    if has_controls(cfg.Folder) { return "" }
+    "${cfg.Origin}\n${cfg.Folder}\n"
 }
 
 fn device_name(input: str) -> str {
@@ -50,21 +45,40 @@ fn device_name(input: str) -> str {
 fn setup_message(code: u8) -> str {
     match code {
         44 => "Check the website address in Settings → Computers.",
-        45 => "Copy a fresh K2 code from Settings → Computers with legacy mode off.",
+        45 => "Copy a fresh K2 code from Settings → Computers.",
         46 => "Choose a folder you can open and write to.",
         47 => "Could not connect securely. Check the website address and internet connection.",
         48 => "The website rejected the pairing code. Check the website address and get a fresh K2 code from that site.",
         49 => "Could not save the pairing on this computer. Check your account's file permissions.",
         50 => "Could not verify the pairing response. Check that this website supports the current client.",
         51 => "Too many pairing attempts. Wait a minute and try again.",
+        52 => "Cannot open a browser. Paste a K2 code from Settings → Computers.",
+        53 => "The connection request timed out. Try again or use a code.",
+        54 => "This website does not support browser pairing. Use a code.",
+        55 => "Could not verify the browser approval. Start a new request.",
+        56 => "The site rejected the device details (HTTP 400). Check the default folder.",
+        57 => "Pairing not found (HTTP 404). Check the website address.",
+        58 => "The website is unavailable (HTTP 5xx). Try again later.",
+        59 => "Unexpected pairing response. Check the website address.",
+        60 => "The website does not accept this request (HTTP 415).",
         _ => "Pairing failed. Please try again.",
     }
 }
 
-fn enroll(home: str, site: str, name: str, folder: str, code: str) -> u8
-    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
+fn setup_computer(home: str, site: str, name: str, folder: str, input: str) -> u8
+    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.Clock } {
     if !valid_origin(site) { return 44 }
     if !absolute(folder, windows()) || has_controls(folder) { return 46 }
+    let code = input.clone()
+    if code.is_empty() {
+        let status = poll_browser(site, mut code)
+        if status != 0 { return status }
+    }
+    enroll(home, site, name, folder, code)
+}
+
+fn enroll(home: str, site: str, name: str, folder: str, code: str) -> u8
+    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
     if code.len() != 80 { return 45 }
     let parts = code.split(".")
     if parts.len() != 3 || parts[0] != "K2" || parts[1].len() != 32 { return 45 }
@@ -87,8 +101,7 @@ fn enroll(home: str, site: str, name: str, folder: str, code: str) -> u8
         dir.close_quiet()
         resolved
     } catch { _ => return 46 }
-    let body = std.json.encode(Enrollment { name: device_name(name), platform: platform(), defaultFolder: path.clone(), code: parts[1].clone(),
-        previous: continuity(home, site, parts[1], peer) })
+    let body = std.json.encode(Enrollment { name: device_name(name), platform: platform(), defaultFolder: path.clone(), code: parts[1].clone() })
     let .Some(payload) = seal_frame(mut link.outbound, body) else { return 1 }
     let response = try {
         let req = http.ClientRequest.post("$site/api/device/pair")
@@ -101,8 +114,12 @@ fn enroll(home: str, site: str, name: str, folder: str, code: str) -> u8
     } catch { _ => return 47 }
     if response.status == 429 { return 51 }
     if response.status == 403 || response.status == 401 { return 48 }
-    if response.status != 200 { return 50 }
-    let reply = try { response.json<Paired>()? } catch { _ => return 50 }
+    if response.status == 400 { return 56 }
+    if response.status == 404 { return 57 }
+    if response.status == 415 { return 60 }
+    if response.status >= 500 { return 58 }
+    if response.status != 200 { return 59 }
+    let reply = try { response.json<Paired>()? } catch { _ => return 59 }
     if (open_frame(mut link.inbound, reply.payload) ?? "") != "paired" { return 50 }
     if !save_private(home, "connection.json", std.json.encode(Config { Origin: site.clone(), Key: std.enc.base64_str(key, .Standard), Server: parts[2].clone(), Peer: peer.clone(), Folder: path })) { return 49 }
     0

@@ -2,22 +2,8 @@ namespace tray
 
 fn at(base: str, path: str) -> str { std.path.join_in(.Windows, base, path) }
 
-fn invoke(cmd: std.sys.Command, input: str) -> bool needs { std.sys.Process } {
-    invoke_status(cmd, input) == 0
-}
-
-fn invoke_status(cmd: std.sys.Command, input: str) -> u8 needs { std.sys.Process } {
-    try {
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-        if !input.is_empty() {
-            try { child.write_all(input)? } catch { _ => { child.abort(); return 1 } }
-        }
-        child.close_stdin()
-        match child.close_exit()? {
-            .Code { code } => code,
-            _ => 1,
-        }
-    } catch { _ => 1 }
+fn invoke(cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
 }
 
 fn core(base: str, action: str) -> std.sys.Command {
@@ -108,7 +94,7 @@ fn run_tray(w: u64, exe: str, base: str, state: str, lang: str, mut monitor: std
                 }
                 worker.abort()
                 if task == 45 {
-                    if !invoke(core(base, "install-codex"), "") {
+                    if !invoke(core(base, "install-codex")) {
                         let _ = Win.alert(w, wide(tr(lang, "Codex update failed.", "Не удалось обновить Codex.", "Не вдалося оновити Codex.")), wide("AI KaRiLaA"), 48)
                     }
                     break
@@ -134,7 +120,7 @@ pub fn main() -> u8 {
         defer { let _ = Win.destroy(window) }
         let _ = Win.proc(window, -4, Win.callback().raw())
         if !check(window, base, lang) { return 0 }
-        if !invoke(core(base, "status"), "") && !setup(window, base, state, lang) { return 0 }
+        if !invoke(core(base, "status")) && !setup(window, base, state, lang) { return 0 }
         run(window, exe, base, state, lang)
     }
 }

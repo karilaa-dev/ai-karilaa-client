@@ -1,25 +1,58 @@
 namespace status
 
-// Keep the menu and progress window responsive while the helper is running.
-fn progress(app: Obj, exe: str, action: str, label: str) -> bool needs { Cocoa, std.sys.Process } {
-    progress_code(app, exe, action, label, "") == 0
+struct ProgressPanel { window: Obj, spinner: Obj, cancel: Option<Obj> }
+
+// A modeless NSPanel keeps the browser accessible. Build only the controls
+// we display instead of presenting an NSAlert outside its modal lifecycle.
+fn progress_panel(label: str, target: Option<Obj>, lang: str) -> ProgressPanel needs { Cocoa } {
+    let height = if target.is_some() { 110.0 } else { 72.0 }
+    let window = Cocoa.make_panel(Cocoa.alloc(Cocoa.progress_panels()),
+        Rect { x: 0.0, y: 0.0, width: 420.0, height }, 1, 2, false)
+    Cocoa.caption(window, ns("AI KaRiLaA"))
+    Cocoa.hide_in_background(window, false)
+    let content = Cocoa.content(window)
+    let spinner = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.indicators()),
+        Rect { x: 20.0, y: height - 52.0, width: 32.0, height: 32.0 }))
+    Cocoa.indicator_style(spinner, 1)
+    Cocoa.indeterminate(spinner, true)
+    Cocoa.add(content, spinner)
+    let text = Cocoa.label(Cocoa.fields(), ns(label))
+    Cocoa.set_frame(text, Rect { x: 66.0, y: height - 46.0, width: 336.0, height: 20.0 })
+    Cocoa.add(content, text)
+    let cancel: Option<Obj> = .None
+    if target is .Some(controller) {
+        let button = Cocoa.action_button(Cocoa.buttons(), ns(tr(lang, "Cancel", "Отмена", "Скасувати")), controller, Cocoa.selector(c"choose:"))
+        Cocoa.shortcut(button, ns("\u{1b}"))
+        Cocoa.modifiers(button, 0)
+        Cocoa.set_frame(button, Rect { x: 264.0, y: 12.0, width: 140.0, height: 32.0 })
+        Cocoa.add(content, button)
+        cancel = .Some(button)
+    }
+    ProgressPanel { window, spinner, cancel }
 }
 
-fn progress_code(app: Obj, exe: str, action: str, label: str, data: str) -> u8 needs { Cocoa, std.sys.Process } {
+fn dismiss_progress(panel: ProgressPanel) needs { Cocoa } {
+    Cocoa.stop_animation(panel.spinner, 0)
+    Cocoa.hide(panel.window, 0)
+    Cocoa.release(panel.window)
+}
+
+// Keep the menu and progress window responsive while the helper is running.
+fn progress(app: Obj, exe: str, action: str, label: str) -> bool needs { Cocoa, std.sys.Process } {
+    progress_code(app, exe, action, label, "", .None) == 0
+}
+
+fn progress_code(app: Obj, exe: str, action: str, label: str, data: str, target: Option<Obj>) -> u8 needs { Cocoa, std.sys.Process } {
     let child = try { std.sys.spawn_io(command(exe, action), std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
     if !data.is_empty() {
         try { child.write_all(data)? } catch { _ => { child.abort(); return 1 } }
     }
     child.close_stdin()
-    let alert = Cocoa.new_obj(Cocoa.alerts())
-    defer Cocoa.release(alert)
-    Cocoa.title(alert, ns("AI KaRiLaA"))
-    let button = Cocoa.button(alert, ns(label))
-    Cocoa.enabled(button, false)
-    let window = Cocoa.window(alert)
-    Cocoa.center(window)
-    Cocoa.front(window, 0)
-    defer Cocoa.hide(window, 0)
+    let panel = progress_panel(label, target, language())
+    defer dismiss_progress(panel)
+    Cocoa.center(panel.window)
+    Cocoa.front(panel.window, 0)
+    Cocoa.start_animation(panel.spinner, 0)
     loop {
         step(app)
         let status = try { child.try_wait()? } catch { _ => { child.abort(); return 1 } }
@@ -29,6 +62,10 @@ fn progress_code(app: Obj, exe: str, action: str, label: str, data: str) -> u8 n
                 .Code { code } => code,
                 _ => 1,
             }
+        }
+        if panel.cancel is .Some(button) && selected(button) {
+            child.abort()
+            return 130
         }
     }
 }
