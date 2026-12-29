@@ -173,8 +173,15 @@ jobs:
           tag="v$VERSION"
           [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
           [[ -z $(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[] | .ref') ]]
+          cat > notes.md <<'NOTES'
+          **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
+
+          Download the Windows x64 installer, macOS Apple Silicon disk image, or Linux archive for your processor. Windows builds are signed and timestamped. The macOS app and disk image are signed and notarized. Verify your download against `SHA256SUMS`.
+
+          Open **Settings → Computers → Add new computer** on the website to pair. See the [setup guide](https://github.com/karilaa-dev/ai-karilaa-client#connect-a-computer) for platform instructions.
+          NOTES
           gh release create "$tag" --draft --target "$GITHUB_SHA" --title "AI KaRiLaA $VERSION" \
-            --notes "Windows x64, macOS Apple Silicon, and Linux x64 and ARM64 clients. Verify the download against SHA256SUMS." \
+            --notes-file notes.md \
             "${files[@]}" SHA256SUMS
           mkdir verified
           gh release download "$tag" --dir verified

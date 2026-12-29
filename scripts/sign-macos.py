@@ -89,7 +89,7 @@ def sign_app(app, identity):
     main = contents / "MacOS" / metadata["CFBundleExecutable"]
     if not main.is_file() or main.is_symlink():
         raise SystemExit("Missing application executable.")
-    # Resources/core includes the Blood client, Go adapter, Codex and its
+    # Resources/core includes the Blood client, Codex and its
     # helpers. Include new Mach-O binaries and libraries regardless of suffix.
     native = []
     for path in sorted(contents.rglob("*")):
