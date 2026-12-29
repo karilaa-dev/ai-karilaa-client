@@ -1,0 +1,29 @@
+name: Verify published Mac update
+on:
+  workflow_dispatch:
+    inputs:
+      installed:
+        description: Older signed release version without v
+        default: '0.0.5'
+        required: true
+      sha256:
+        description: SHA256 of that release's Apple Silicon disk image
+        default: '1b9d6a9c45cc311b49f67f2e02fcb11c62a81d9ef3d907e715632fc49b894d42'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test the published updater with a disposable installation
+        env:
+          INSTALLED: ${{ inputs.installed }}
+          DIGEST: ${{ inputs.sha256 }}
+        run: bash scripts/test-macos-update.sh
