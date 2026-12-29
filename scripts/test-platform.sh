@@ -4,29 +4,74 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 testdir=$(mktemp -d)
 trap 'rm -rf -- "$testdir"' EXIT
+export AI_KARILAA_LANGUAGE=en
 export HOME="$testdir/Home with spaces"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_RUNTIME_DIR="$testdir"
 export PATH="$testdir/bin:$PATH"
 package="$testdir/AI KaRiLaA"
 mkdir -p "$HOME" "$testdir/bin" "$package/core"
+cp "$root/install.sh" "$package/update.sh"
+echo 0.0.2 > "$package/VERSION"
 cp "$root/platform/linux/"{install.sh,ai-karilaa.service,access.sh} "$package/"
 cat > "$testdir/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [[ $1 == --user ]]
 echo "$*" >> "$HOME/calls"
-[[ $2 != is-active ]]
+case "$2" in
+  is-active) [[ -e "$HOME/running" ]] ;;
+  is-enabled) [[ -e "$HOME/enabled" ]] ;;
+  enable) touch "$HOME/enabled" "$HOME/running" ;;
+  disable) rm -f "$HOME/enabled" ;;
+  stop) rm -f "$HOME/running" ;;
+  start|restart)
+    if [[ -e "$HOME/fail-once" ]]; then rm "$HOME/fail-once"; exit 1; fi
+    touch "$HOME/running" ;;
+esac
 STUB
 cat > "$package/core/ka-client" <<'STUB'
 #!/usr/bin/env bash
 set -eu
-if [[ $1 == check ]]; then exit 0; fi
+if [[ $1 == check ]]; then
+  echo check >> "$HOME/checks"
+  if [[ -e "$HOME/need-codex" ]]; then
+    [[ -e "$HOME/installed-codex" && $PATH == "$HOME/.local/bin:"* && ! -e "$HOME/broken-codex" ]]
+  fi
+  exit 0
+fi
 [[ $# == 1 && $1 == setup ]]
 mapfile -t input
 [[ ${#input[@]} == 4 && ${input[0]} == https://aitg.karilaa.dev && ${input[1]} == fake-code &&
    ${input[2]} == "$(uname -n)" && ${input[3]} == "$HOME/.ai-karilaa" && -w "${input[3]}" ]]
+mkdir -p "$XDG_CONFIG_HOME/AI Karilaa"
+echo setup >> "$HOME/pairings"
+printf 'fake token and %s\n' "${input[3]}" > "$XDG_CONFIG_HOME/AI Karilaa/connection.json"
 STUB
+cat > "$testdir/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == -q ]]
+while (( $# > 1 )); do
+  if [[ $1 == --output ]]; then out=$2; shift; fi
+  shift
+done
+echo "$1" >> "$HOME/downloads"
+releases=https://github.com/karilaa-dev/ai-karilaa-client/releases
+case "$1" in
+  https://chatgpt.com/codex/install.sh)
+    echo 'touch "$HOME/installed-codex"' > "$out"
+    if [[ -e "$HOME/partial-codex" ]]; then exit 18; fi ;;
+  "$releases/latest") printf '%s' "$releases/tag/v$LATEST" ;;
+  "$releases/download/v$LATEST/"*) cp "$HOME/assets/${1##*/}" "$out" ;;
+  *) exit 1 ;;
+esac
+STUB
+cat > "$testdir/bin/uname" <<'STUB'
+#!/usr/bin/env bash
+if [[ ${1:-} == -m ]]; then echo "${ARCH:-x86_64}"; else /usr/bin/uname "$@"; fi
+STUB
+chmod +x "$testdir/bin/"{curl,uname}
 chmod +x "$testdir/bin/systemctl" "$package/core/ka-client"
 install_test() {
   printf '%s\n' "" "" "$1" "$2" | "$package/install.sh" > /dev/null
@@ -34,7 +79,22 @@ install_test() {
 if install_test fake-code n; then echo 'Installed without consent' >&2; exit 1; fi
 if install_test wrong-code y 2>/dev/null; then echo 'Installed with invalid code' >&2; exit 1; fi
 [[ ! -e "$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service" ]]
-install_test fake-code y
+# The official standalone installer can run only after a failed check and consent.
+touch "$HOME/need-codex"
+if printf 'n\n' | "$package/install.sh" > /dev/null; then exit 1; fi
+[[ ! -e "$HOME/downloads" ]]
+touch "$HOME/partial-codex"
+if printf 'yes\n' | "$package/install.sh" > /dev/null; then exit 1; fi
+[[ ! -e "$HOME/installed-codex" ]]
+rm "$HOME/partial-codex"
+touch "$HOME/broken-codex"
+if printf 'yes\n' | "$package/install.sh" > /dev/null 2>&1; then exit 1; fi
+[[ -e "$HOME/installed-codex" && ! -e "$HOME/pairings" ]]
+rm "$HOME/broken-codex" "$HOME/installed-codex"
+: > "$HOME/checks"
+printf 'yes\n\n\nfake-code\ny\n' | "$package/install.sh" > /dev/null
+[[ $(wc -l < "$HOME/checks") == 2 && -e "$HOME/installed-codex" ]]
+rm "$HOME/need-codex"
 service="$XDG_CONFIG_HOME/systemd/user/ai-karilaa.service"
 cmp "$package/ai-karilaa.service" "$service"
 [[ -x "$HOME/.local/lib/ai-karilaa/core/ka-client" ]]
@@ -49,3 +109,79 @@ printf 'y\n' | AI_KARILAA_LANGUAGE=uk "$access" >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=--enable-full-access' "$flags"
 printf 'y\n' | AI_KARILAA_LANGUAGE=ru "$access" >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=' "$flags"
+
+target=$HOME/.local/lib/ai-karilaa
+updater=$target/update.sh
+pairing=$XDG_CONFIG_HOME/AI\ Karilaa/connection.json
+[[ -x $updater && $(<"$target/VERSION") == 0.0.2 ]]
+cmp "$updater" "$root/install.sh"
+cp "$pairing" "$testdir/original-pairing"
+printf 'AI_KARILAA_OPTIONS=--enable-full-access\n' > "$flags"
+cp "$flags" "$testdir/original-access"
+mkdir -p "$HOME/assets"
+make_release() {
+  export LATEST=$1
+  local name=ai-karilaa-linux-${2:-x86_64}
+  echo "$LATEST" > "$package/VERSION"
+  printf '# build %s\n' "$LATEST" >> "$package/core/ka-client"
+  printf '# build %s\n' "$LATEST" >> "$package/ai-karilaa.service"
+  cp -R "$package" "$testdir/$name"
+  tar -czf "$HOME/assets/$name.tar.gz" -C "$testdir" "$name"
+  rm -rf -- "$testdir/$name"
+  (cd "$HOME/assets" && sha256sum "$name.tar.gz" > SHA256SUMS)
+}
+check_state() {
+  [[ $(<"$target/VERSION") == "$1" && $(wc -l < "$HOME/pairings") == 1 ]]
+  cmp "$pairing" "$testdir/original-pairing"
+  cmp "$flags" "$testdir/original-access"
+}
+: > "$HOME/calls"
+export LATEST=0.0.2
+"$updater" | grep -q 'No newer release'
+LATEST=0.0.1 "$updater" | grep -q 'No newer release'
+if LATEST=0.0.3-beta "$updater" >/dev/null 2>&1; then exit 1; fi
+if ARCH=mips "$updater" >/dev/null 2>&1; then exit 1; fi
+make_release 0.0.10
+"$updater" --check | grep -Fq '0.0.10'
+echo corrupt >> "$HOME/assets/ai-karilaa-linux-x86_64.tar.gz"
+if printf 'y\n' | "$updater" >/dev/null 2>&1; then echo "Accepted invalid checksum" >&2; exit 1; fi
+check_state 0.0.2
+[[ ! -s "$HOME/calls" && -f "$HOME/running" ]]
+make_release 0.0.10
+printf 'n\n' | "$updater" > /dev/null
+check_state 0.0.2
+cp "$target/core/ka-client" "$testdir/previous-client"
+cp "$service" "$testdir/previous-service"
+touch "$HOME/fail-once"
+if printf 'y\n' | "$updater" >/dev/null 2>&1; then echo "Missed service failure" >&2; exit 1; fi
+[[ -f "$HOME/running" && ! -f "$HOME/fail-once" ]]
+cmp "$testdir/previous-client" "$target/core/ka-client"
+cmp "$testdir/previous-service" "$service"
+check_state 0.0.2
+printf 'y\n' | "$updater" > /dev/null
+cmp "$target/core/ka-client" "$package/core/ka-client"
+cmp "$service" "$package/ai-karilaa.service"
+check_state 0.0.10
+[[ -f "$HOME/running" ]]
+rm "$HOME/running" "$HOME/enabled"
+make_release 0.1.0 aarch64
+printf 'y\n' | ARCH=arm64 "$updater" > /dev/null
+check_state 0.1.0
+[[ ! -e "$HOME/running" && ! -e "$HOME/enabled" ]]
+
+# v0.0.1 had no updater, VERSION, local Full access flag or separate Codex CLI.
+rm "$target/VERSION" "$updater" "$flags"
+touch "$target/core/codex"
+printf 'y\n' | ARCH=aarch64 bash "$root/install.sh" > /dev/null
+[[ $(<"$target/VERSION") == 0.1.0 && -x $updater && ! -s "$flags" && ! -e "$target/core/codex" ]]
+cmp "$pairing" "$testdir/original-pairing"
+
+# Smoke-test the documented curl | bash method with a real pseudo-terminal.
+rm -rf -- "$target" "$XDG_CONFIG_HOME"
+if LATEST=0.0.1 bash "$root/install.sh" > /dev/null 2>&1; then exit 1; fi
+if command -v script >/dev/null; then
+  export BOOTSTRAP="$root/install.sh" ARCH=arm64
+  printf 'en\n\n\nfake-code\ny\n' | script -qec 'cat "$BOOTSTRAP" | bash' /dev/null > /dev/null
+  [[ -x $updater && -f "$HOME/running" && $(<"$target/VERSION") == 0.1.0 ]]
+fi
+echo 'Offline Linux installation, consent, upgrade and rollback checks passed.'

@@ -19,7 +19,13 @@ with tempfile.TemporaryDirectory() as profile:
     env.pop("AI_KARILAA_CODEX", None)
     env["PATH"] = str(cli.parent) + os.pathsep + env["PATH"]
     subprocess.run([worker, "check"], env=env, cwd=profile, timeout=45, check=True)
-    for invalid in (name, str(Path(profile) / name)):
+    invalid_paths = [name, str(Path(profile) / name)]
+    if not windows:
+        outdated = Path(profile) / "old-codex"
+        outdated.write_text("#!/bin/sh\ncase $1 in --version) echo 'codex-cli 0.10.0' ;; *) echo '--listen' ;; esac\n")
+        outdated.chmod(0o700)
+        invalid_paths.append(str(outdated))
+    for invalid in invalid_paths:
         env["AI_KARILAA_CODEX"] = invalid
         result = subprocess.run([worker, "check"], env=env, cwd=profile, timeout=45)
         if result.returncode != 43:

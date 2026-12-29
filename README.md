@@ -6,14 +6,14 @@ The server runs the model and keeps the conversation, file references and comman
 
 ## Connect a computer
 
-1. Check that the official [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) is available. Run `codex exec-server --help` and check for `--listen`. Install or update Codex separately if necessary. AI KaRiLaA does not install it or require a local AI login.
+1. Setup checks for the official [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) version 0.177.1 or newer with `codex exec-server`. If the CLI is missing or outdated, you can approve the official OpenAI installer directly in setup. It runs as your user and may update PATH. AI KaRiLaA checks the result before pairing. You can decline and install Codex yourself. No local AI login is required.
 2. Sign in to the website and choose **Settings → Computers → Add new computer**. Pick your platform and download the installer. You can also use [Releases](https://github.com/karilaa-dev/ai-karilaa-client/releases/latest).
 3. During setup, check the prefilled address `https://aitg.karilaa.dev`, enter your single-use code and choose your default folder. Keep your code private. The computer starts with the system name. You can rename it in **Settings → Computers**.
 4. Open the **Cloud** menu in a new chat and select your computer. **Default** creates a folder for that chat under your chosen directory. You can also enter an existing absolute folder path on the computer.
 
 **Auto** uses the native Codex sandbox to restrict writes to the selected project and limit networking. **Full access** allows commands to use the network and modify any files your account can change. Both modes run without per-command approval. Full access is off until you enable it locally. To use it for a new chat, click **Auto** beside the attachment button, choose **Full access** and read the warning. You can confirm after five seconds.
 
-At startup the client checks the installed CLI. It searches PATH, the previously selected executable and common installation locations. To specify another executable, set `AI_KARILAA_CODEX` to an absolute path in the launching environment. Windows requires a native executable. The worker honors an explicit `CODEX_HOME`. Keep Codex up to date. The execution protocol can change between versions.
+At startup the client checks the installed CLI. It checks the previously selected executable, PATH and common installation locations. To specify another executable, set `AI_KARILAA_CODEX` to an absolute path in the launching environment. Windows requires a native executable. The worker honors an explicit `CODEX_HOME`. Keep Codex up to date. The execution protocol can change between versions.
 
 ### Windows 11 x64
 
@@ -21,28 +21,31 @@ Run `ai-karilaa-windows-x64-setup.exe` as your regular user. Start **AI KaRiLaA*
 
 ### macOS 15 or later on Apple Silicon
 
-Open `ai-karilaa-macos-arm64.dmg`, drag **AI KaRiLaA** to Applications and launch it. The default folder is **Documents/AI KaRiLaA**. Use ⌘V or Ctrl+V to paste your pairing code. To enable Full access during setup or later, read the timed warning, grant AI KaRiLaA **Full Disk Access** in System Settings and retry the check. If macOS requests a restart of the app, reopen it and repeat the confirmation. macOS can request permission when you first use protected folders or enable login items. The monochrome menu bar icon follows the system appearance.
+Open `ai-karilaa-macos-arm64.dmg`, drag **AI KaRiLaA** to Applications and launch it. The default folder is **Documents/AI KaRiLaA**. Use ⌘V or Ctrl+V to paste your pairing code. To enable Full access during setup or later, read the timed warning and click **Enable**. macOS still controls which files your account can access. For protected files, choose **Open Settings** and grant AI KaRiLaA **Full Disk Access**, then reopen the app if prompted. The client no longer probes the macOS privacy database.
 
-On both desktop platforms, **Auto start** controls launch at login. **Enable full access mode** controls whether the website can start Full access chats. Changing this setting disconnects active commands. **Close** disconnects the computer and stops its worker. Use **Settings → Computers** on the website to revoke the pairing. Relaunch the app after revocation to pair again.
+On both desktop platforms, **Auto start** controls launch at login. **Enable full access mode** controls whether the website can start Full access chats. Changing this setting disconnects active commands. A dot on the icon indicates an active chat session or file transfer. **Close** disconnects the computer and stops its worker. Use **Settings → Computers** on the website to revoke the pairing. Relaunch the app after revocation to pair again.
 
 ### Linux x86-64 and ARM64
 
-Use a regular user with a running systemd user manager. From the download directory, run the following without sudo.
+Use a regular user with a running systemd user manager. Run the following command in an interactive terminal. It detects x86-64 or ARM64, fetches the latest stable release and checks the archive against the release checksums.
 
 ```sh
-tar -xzf "ai-karilaa-linux-$(uname -m).tar.gz"
-cd "ai-karilaa-linux-$(uname -m)"
-./install.sh
-systemctl --user status ai-karilaa.service
+curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash
 ```
 
 The default directory is `~/.ai-karilaa`. The installer follows your locale. Set `AI_KARILAA_LANGUAGE` to `en`, `ru` or `uk` to choose another language. The installer asks before enabling the service at login. Run `~/.local/lib/ai-karilaa/access.sh` to toggle Full access and restart the client. Stop it with `systemctl --user stop ai-karilaa.service`.
 
 Revoke the pairing on the website to remove the computer. Run the installer again to pair it with a fresh code.
 
+## Updates
+
+Install the current release manually once if you still use v0.0.1. On Windows and Mac, **Update** checks for a newer stable GitHub release at startup and every four hours. It stays disabled while current or busy. When you choose to update, the client verifies the download digest and signing identity before installing. Automatic replacement requires a signed installation. On a Mac, place the application in a writable Applications folder first.
+
+On Linux, run `~/.local/lib/ai-karilaa/update.sh --check` to check for updates and `~/.local/lib/ai-karilaa/update.sh` to install. Updates preserve your pairing and local access choices.
+
 ## Download a test build
 
-Sign in to GitHub and open a successful `main` push in [Desktop client CI](https://github.com/karilaa-dev/ai-karilaa-client/actions/workflows/client-ci.yml). Under **Artifacts**, choose the Windows x64 setup EXE, Apple Silicon DMG, or Linux archive for your CPU (`x86_64` or `aarch64`). Each package requires your installed Codex CLI. Follow the platform instructions above.
+Sign in to GitHub and open a successful `main` push in [Desktop client CI](https://github.com/karilaa-dev/ai-karilaa-client/actions/workflows/client-ci.yml). Under **Artifacts**, choose the Windows x64 setup EXE, Apple Silicon DMG, or Linux archive for your CPU (`x86_64` or `aarch64`). Each package uses a separate Codex CLI installation. Follow the platform instructions above.
 
 Test downloads are kept for 14 days. Windows test installers are unsigned. Mac test builds use an ad hoc signature and have no Apple notarization. Use a disposable test computer.
 

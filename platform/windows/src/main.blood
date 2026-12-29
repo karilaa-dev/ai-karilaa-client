@@ -38,21 +38,46 @@ fn run(w: u64, exe: str, base: str, state: str, lang: str) -> u8
     let icon = Win.load_image(0, wide(at(base, "logo.ico")), 1, 16, 16, 0x10)
     if icon == 0 { return 1 }
     defer { let _ = Win.destroy_icon(icon) }
-    let data = icon_bytes(w, icon)
-    if Win.notify(0, data) == 0 { return 1 }
-    defer { let _ = Win.notify(2, data) }
+    let busy = Win.load_image(0, wide(at(base, "logo-busy.ico")), 1, 16, 16, 0x10)
+    if busy == 0 { return 1 }
+    defer { let _ = Win.destroy_icon(busy) }
+    let activity = Activity {
+        idle: icon_bytes(w, icon, "AI KaRiLaA"),
+        busy: icon_bytes(w, busy, tr(lang, "AI KaRiLaA · Working on this computer", "AI KaRiLaA · Идёт работа на компьютере", "AI KaRiLaA · Триває робота на комп’ютері")),
+    }
+    if Win.notify(0, activity.idle) == 0 { return 1 }
+    defer { let _ = Win.notify(2, activity.idle) }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let monitor = try { std.sys.spawn_io(core(base, "updates"), options)? } catch { _ => return 1 }
+    let code = run_tray(w, exe, base, state, lang, mut monitor, mut activity)
+    monitor.abort()
+    code
+}
+
+fn run_tray(w: u64, exe: str, base: str, state: str, lang: str, mut monitor: std.sys.IoChild, mut activity: Activity) -> u8
+    needs { Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let available = false
     let file = at(state, "tray.txt")
     let prefs = try { std.sys.Fs.read_text(file)? } catch { _ => "" }
     let full = prefs.contains("full")
     let login = prefs.contains("login")
     loop {
-        let cmd = core(base, "run")
+        let cmd = core(base, "tray")
         if full { cmd.args.push("--enable-full-access") }
-        let worker = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
+        let options = std.sys.SpawnOptions.piped()
+        options.stderr = .Null
+        let worker = try { std.sys.spawn_io(cmd, options)? } catch { _ => return 1 }
         loop {
+            refresh(mut activity, mut worker)
+            available = read_flag(mut monitor, available)
             let event = poll(w, false)
-            let action = if event == 9 { menu(w, login, full, lang) } else { event }
+            let action = if event == 9 { menu(w, login, full, lang, activity.active, available) } else { event }
             if action == 3 { worker.abort(); return 0 }
+            if action == 5 && available && update(w, base, state, lang, mut worker, mut activity) {
+                worker.abort()
+                return 0
+            }
             if action == 1 || action == 2 {
                 if action == 1 && set_login(exe, !login) { login = !login }
                 if action == 2 {
@@ -62,7 +87,11 @@ fn run(w: u64, exe: str, base: str, state: str, lang: str) -> u8
                 let flags = if login { "login " } else { "" }
                 if full { flags.push("full") }
                 try { std.sys.write_text(file, flags)? } catch { _ => { worker.abort(); return 1 } }
-                if action == 2 { worker.abort(); break }
+                if action == 2 {
+                    worker.abort()
+                    if activity.active { activity.active = false; let _ = Win.notify(1, activity.idle) }
+                    break
+                }
             }
             let status = try { worker.try_wait()? } catch { _ => { worker.abort(); return 1 } }
             if status.is_some() { worker.abort(); return 0 }
@@ -84,9 +113,8 @@ pub fn main() -> u8 {
         if window == 0 { return 1 }
         defer { let _ = Win.destroy(window) }
         let _ = Win.proc(window, -4, Win.callback().raw())
-        if invoke(core(base, "status"), "") {
-            if !check(window, base, lang) { return 1 }
-        } else if !setup(window, base, state, lang) { return 0 }
+        if !check(window, base, lang) { return 0 }
+        if !invoke(core(base, "status"), "") && !setup(window, base, state, lang) { return 0 }
         run(window, exe, base, state, lang)
     }
 }

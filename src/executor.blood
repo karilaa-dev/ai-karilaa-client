@@ -35,20 +35,20 @@ fn start_child(home: str, req: Request, mut children: Vec<Executor>) -> bool
 }
 
 // Validate the object before it reaches the executor's line-delimited input.
-fn input(mut children: Vec<Executor>, id: str, raw: str) -> bool {
+fn input(mut children: Vec<Executor>, id: str, raw: str) -> str {
     for i in 0u64..children.len() {
         if children[i].id != id { continue }
         try {
             let packet = std.json.Value.parse(raw)?.get("packet")?
-            if !packet.is_object() { return false }
-            if children[i].auto && !auto_packet(packet, children[i].folder, windows(), children[i].level) { return false }
+            if !packet.is_object() { return "invalid" }
+            if children[i].auto && !auto_packet(packet, children[i].folder, windows(), children[i].level) { return "sandbox" }
             let line = packet.encode()
             line.push("\n")
-            children[i].child.write_all(line)?
-            return true
-        } catch { _ => return false }
+            try { children[i].child.write_all(line)? } catch { _ => return "closed" }
+            return ""
+        } catch { _ => return "invalid" }
     }
-    true
+    ""
 }
 
 fn output(mut exec: Executor, mut conn: http.WsConn) -> bool

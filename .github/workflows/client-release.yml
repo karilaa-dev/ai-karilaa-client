@@ -49,6 +49,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/client-setup
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/cli-test-cache
       - name: Build Windows executables
         run: ./scripts/package-windows.ps1 -StageOnly "$env:RUNNER_TEMP\stage"
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -177,6 +183,10 @@ jobs:
           **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
 
           Download the Windows x64 installer, macOS Apple Silicon disk image, or Linux archive for your processor. Windows builds are signed and timestamped. The macOS app and disk image are signed and notarized. Verify your download against `SHA256SUMS`.
+
+          This release uses the official Codex CLI and offers installation or updates during setup. Full access is off by default. You can enable it locally, then request it for a specific chat. Look for the activity indicator while the computer is in use. Use the Update menu item when a new signed release is available.
+
+          On Linux, run `curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/install.sh | bash` as your regular user. The installer detects x86-64 or ARM64 and verifies the archive. To update, run `~/.local/lib/ai-karilaa/update.sh`.
 
           Open **Settings → Computers → Add new computer** on the website to pair. See the [setup guide](https://github.com/karilaa-dev/ai-karilaa-client#connect-a-computer) for platform instructions.
           NOTES

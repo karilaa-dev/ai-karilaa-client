@@ -81,57 +81,35 @@ pub fn countdown(_sender: u64, _cmd: u64, timer: Obj) {
     }
 }
 
-// The caller has explicitly asked to enable Full access. Check only whether
-// the OS permits a protected file to be opened. Never read or retain its data.
-fn disk_access(home: str) -> bool needs { std.os.Libc } {
-    try {
-        let fd = std.os.open("$home/Library/Application Support/com.apple.TCC/TCC.db", std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow(), 0)?
-        std.os.close_quiet(move fd)
-        true
-    } catch { _ => false }
-}
-
-fn authorize(app: Obj, target: Obj, home: str, lang: str) -> bool needs { Cocoa, std.os.Libc } {
+// The local opt-in controls whether the site can request unsandboxed
+// commands. macOS independently decides which protected files they can open.
+fn authorize(app: Obj, target: Obj, lang: str) -> bool needs { Cocoa } {
     Cocoa.activate(app, true)
     let alert = Cocoa.new_obj(Cocoa.alerts())
     defer Cocoa.release(alert)
     Cocoa.alert_style(alert, 2)
     Cocoa.title(alert, ns(full_title(lang)))
     Cocoa.detail(alert, ns(tr(lang,
-        "Full access turns off the Codex sandbox for Full access chats. This website and potentially its owner can access private files outside the project, use the internet and run commands without asking. macOS Full Disk Access is required.",
-        "В чатах с полным доступом песочница Codex отключена. Сайт и, возможно, его владелец смогут без подтверждения читать и менять личные файлы вне проекта, пользоваться интернетом и выполнять команды. Требуется полный доступ к диску в macOS.",
-        "У чатах із повним доступом пісочницю Codex вимкнено. Сайт і, можливо, його власник зможуть без підтвердження читати й змінювати особисті файли поза проєктом, користуватися інтернетом та виконувати команди. Потрібен повний доступ до диска в macOS.")))
-    let cancel = ns(tr(lang, "Cancel", "Отмена", "Скасувати"))
-    let _ = Cocoa.button(alert, cancel)
+        "The website and potentially its owner can run commands outside the Codex sandbox, use the internet and change your files without asking. macOS still protects some folders. To allow those, grant AI KaRiLaA Full Disk Access in System Settings, then reopen the app.",
+        "Сайт и, возможно, его владелец смогут без запроса выполнять команды вне песочницы Codex, использовать интернет и менять файлы. Для защищённых папок разрешите AI KaRiLaA полный доступ к диску в настройках macOS и откройте приложение заново.",
+        "Сайт і, можливо, його власник зможуть без запиту виконувати команди поза пісочницею Codex, користуватися інтернетом і змінювати файли. Для захищених папок надайте AI KaRiLaA повний доступ до диска в параметрах macOS і відкрийте програму знову.")))
+    let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
     let enable = tr(lang, "Enable", "Включить", "Увімкнути")
     let button = Cocoa.button(alert, ns("$enable (5)"))
+    let _ = Cocoa.button(alert, ns(tr(lang, "Open Settings…", "Настройки…", "Параметри…")))
     Cocoa.enabled(button, false)
     Cocoa.set_alt(button, ns(enable))
+    let start = Cocoa.uptime(Cocoa.process(Cocoa.processes()))
     let timer = Cocoa.timer(Cocoa.timers(), 1.0, target, Cocoa.selector(c"tick:"), button, true)
+    defer Cocoa.stop(timer)
     Cocoa.add_timer(Cocoa.current_loop(Cocoa.loops()), timer, ns("NSModalPanelRunLoopMode"))
-    let response = Cocoa.modal(alert)
-    Cocoa.stop(timer)
-    if response != 1001 || !Cocoa.is_enabled(button) { return false }
-    if disk_access(home) { return true }
-    let access = Cocoa.new_obj(Cocoa.alerts())
-    defer Cocoa.release(access)
-    Cocoa.title(access, ns(tr(lang, "Allow Full Disk Access", "Разрешите полный доступ к диску", "Дозвольте повний доступ до диска")))
-    Cocoa.detail(access, ns(tr(lang,
-        "Open Privacy & Security → Full Disk Access and enable AI KaRiLaA. If macOS asks, quit and reopen the app, then enable Full access again. Otherwise return here and click Check again.",
-        "В разделе «Конфиденциальность и безопасность → Полный доступ к диску» включите AI KaRiLaA. Если macOS попросит, перезапустите приложение и снова включите полный доступ. Иначе вернитесь и нажмите «Проверить».",
-        "У розділі «Приватність і безпека → Повний доступ до диска» увімкніть AI KaRiLaA. Якщо macOS попросить, перезапустіть програму й знову ввімкніть повний доступ. Інакше поверніться й натисніть «Перевірити».")))
-    let _ = Cocoa.button(access, ns(tr(lang, "Open Settings", "Настройки", "Параметри")))
-    let _ = Cocoa.button(access, ns(tr(lang, "Check again", "Проверить", "Перевірити")))
-    let _ = Cocoa.button(access, cancel)
     loop {
-        let choice = Cocoa.modal(access)
-        if choice == 1000 {
+        let response = Cocoa.modal(alert)
+        if response == 1002 {
             let url = Cocoa.settings_url(Cocoa.urls(), ns("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"))
             let _ = Cocoa.open_url(Cocoa.workspace(Cocoa.workspaces()), url)
-        } else if choice == 1001 {
-            if disk_access(home) { return true }
-            notify(tr(lang, "Permission is still unavailable. Auto remains enabled.", "Разрешение не получено. Режим «Авто» остаётся включённым.", "Дозвіл не надано. Режим «Авто» залишається активним."))
-            return false
-        } else { return false }
+            continue
+        }
+        return response == 1001 && Cocoa.uptime(Cocoa.process(Cocoa.processes())) - start >= 5.0
     }
 }

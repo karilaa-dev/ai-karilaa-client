@@ -30,11 +30,24 @@ fn documents() -> str needs { Win, std.sys.Env } {
 }
 
 fn check(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
+    if !invoke(core(base, "shell"), "") {
+        let _ = Win.alert(w, wide(tr(lang,
+            "Windows PowerShell is required. Enable it, then reopen AI KaRiLaA.",
+            "Нужен Windows PowerShell. Включите его и снова откройте AI KaRiLaA.",
+            "Потрібен Windows PowerShell. Увімкніть його й знову відкрийте AI KaRiLaA.")), wide("AI KaRiLaA"), 48)
+        return false
+    }
     if invoke(core(base, "check"), "") { return true }
+    if Win.alert(w, wide(tr(lang,
+        "A working OpenAI Codex CLI with exec-server is required. Install or update it now using OpenAI’s official installer?",
+        "Нужен Codex CLI с поддержкой exec-server. Установить или обновить его официальным установщиком OpenAI?",
+        "Потрібен Codex CLI з підтримкою exec-server. Установити або оновити його офіційним інсталятором OpenAI?")),
+        wide("AI KaRiLaA"), 0x124) != 6 { return false }
+    if invoke(core(base, "install-codex"), "") && invoke(core(base, "check"), "") { return true }
     let _ = Win.alert(w, wide(tr(lang,
-        "Auto requires Windows PowerShell and a current OpenAI Codex CLI with exec-server. Install or update them, then reopen AI KaRiLaA.",
-        "Для «Авто» нужны Windows PowerShell и актуальный OpenAI Codex CLI с поддержкой exec-server. Установите или обновите их и снова откройте AI KaRiLaA.",
-        "Для «Авто» потрібні Windows PowerShell й актуальний OpenAI Codex CLI з підтримкою exec-server. Установіть або оновіть їх і знову відкрийте AI KaRiLaA.")), wide("AI KaRiLaA"), 48)
+        "Codex is still unavailable. Check your connection or install the official Codex CLI manually, then reopen AI KaRiLaA.",
+        "Codex недоступен. Проверьте соединение или установите официальный Codex CLI вручную и снова откройте AI KaRiLaA.",
+        "Codex недоступний. Перевірте з’єднання або встановіть офіційний Codex CLI вручну й знову відкрийте AI KaRiLaA.")), wide("AI KaRiLaA"), 48)
     false
 }
 
@@ -45,7 +58,6 @@ fn probe(base: str, mode: str) -> bool needs { std.sys.Process } {
 }
 
 fn sandbox(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
-    if !check(w, base, lang) { return false }
     if probe(base, "mxc") { return true }
     if Win.alert(w, wide(tr(lang,
         "MXC is unavailable. Codex may request administrator permission to create restricted users and firewall rules for the legacy Windows sandbox. Continue?",

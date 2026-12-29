@@ -71,16 +71,20 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     let target = Cocoa.new_obj(cls)
     defer Cocoa.release(target)
     if !verify {
+        if !ensure_codex(app, exe, language()) { return 1 }
         if !invoke(exe, "status", "") {
             save("AllowFullAccess", "no")
             if !setup(app, exe, target, home) { return 0 }
-        } else if !invoke(exe, "check", "") { notify(check_message(language())); return 1 }
+        }
     }
     let lang = language()
     let menu = Cocoa.new_obj(Cocoa.menus())
     defer Cocoa.release(menu)
+    Cocoa.autoenable(menu, false)
     let login = option(menu, target, sel, tr(lang, "Auto start", "Автозапуск", "Автозапуск"), "power")
     let access = option(menu, target, sel, full_title(lang), "lock.open")
+    let update = option(menu, target, sel, tr(lang, "Update", "Обновить", "Оновити"), "arrow.down.circle")
+    Cocoa.enabled(update, false)
     let close = option(menu, target, sel, tr(lang, "Close", "Закрыть", "Закрити"), "xmark.circle")
     if verify {
         // Exercise AppKit callbacks and native input controls on the build host.
@@ -102,36 +106,51 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
             Cocoa.fire(timer)
         }
         if !Cocoa.is_enabled(button) || response != Cocoa.tag(button) || string(Cocoa.button_title(button)) != "Увімкнути" { return 1 }
+        if Cocoa.is_enabled(update) { return 1 }
+        Cocoa.enabled(update, true)
+        if !Cocoa.is_enabled(update) { return 1 }
         Cocoa.perform(menu, 1)
         if !selected(access) || selected(login) || selected(close) { return 1 }
         return 0
     }
     let bar = Cocoa.bar(Cocoa.bars())
-    let item = Cocoa.item(bar, -2.0)
+    let item = Cocoa.item(bar, -1.0)
     defer Cocoa.remove(bar, item)
     let button = Cocoa.status_button(item)
     Cocoa.set_image(button, image)
-    Cocoa.tooltip(button, ns("AI KaRiLaA"))
+    activity(button, false, lang)
     Cocoa.set_menu(item, menu)
     let service = Cocoa.login(Cocoa.services())
-    let full = pref("AllowFullAccess") == "yes" && disk_access(home)
-    if !full { save("AllowFullAccess", "no") }
+    let full = pref("AllowFullAccess") == "yes"
+    let watch = try { std.sys.spawn_io(command(exe, "updates"), std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
+    let available = false
+    defer watch.abort()
     loop {
-        let cmd = command(exe, "run")
+        let cmd = command(exe, "tray")
         if full { cmd.args.push("--enable-full-access") }
         Cocoa.check(access, if full { 1 } else { 0 })
         let worker = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
+        let busy = false
+        activity(button, false, lang)
         loop {
+            let active = pipe_flag(mut worker, busy)
+            if active != busy { busy = active; activity(button, busy, lang) }
+            available = pipe_flag(mut watch, available)
+            Cocoa.enabled(update, available && !busy)
             let enabled = Cocoa.login_status(service) == 1
             Cocoa.check(login, if enabled { 1 } else { 0 })
             step(app)
             if selected(close) { worker.abort(); return 0 }
+            if selected(update) && available && !busy && update_app(app, exe, resources, lang) {
+                worker.abort()
+                return 0
+            }
             if selected(login) {
                 let ok = if enabled { Cocoa.disable(service, 0) } else { Cocoa.enable(service, 0) }
                 if !ok || Cocoa.login_status(service) == 2 { notify(tr(lang, "Check Login Items in System Settings.", "Проверьте объекты входа в настройках системы.", "Перевірте елементи входу в параметрах системи.")) }
             }
             if selected(access) {
-                if !full && !authorize(app, target, home, lang) { continue }
+                if !full && !authorize(app, target, lang) { continue }
                 full = !full
                 save("AllowFullAccess", if full { "yes" } else { "no" })
                 worker.abort()

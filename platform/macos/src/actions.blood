@@ -1,0 +1,76 @@
+namespace status
+
+// Keep the menu and progress window responsive while the helper is running.
+fn progress(app: Obj, exe: str, action: str, label: str) -> bool needs { Cocoa, std.sys.Process } {
+    let child = try { std.sys.spawn_io(command(exe, action), std.sys.SpawnOptions.piped())? } catch { _ => return false }
+    child.close_stdin()
+    let alert = Cocoa.new_obj(Cocoa.alerts())
+    defer Cocoa.release(alert)
+    Cocoa.title(alert, ns("AI KaRiLaA"))
+    let button = Cocoa.button(alert, ns(label))
+    Cocoa.enabled(button, false)
+    let window = Cocoa.window(alert)
+    Cocoa.center(window)
+    Cocoa.front(window, 0)
+    defer Cocoa.hide(window, 0)
+    loop {
+        step(app)
+        let status = try { child.try_wait()? } catch { _ => { child.abort(); return false } }
+        if status is .Some(exit) {
+            child.abort()
+            return match exit {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+        }
+    }
+}
+
+fn pipe_flag(mut worker: std.sys.IoChild, last: bool) -> bool {
+    let bytes = std.bytes.Bytes.new()
+    let count = try { worker.read_stdout_within(mut bytes, 0)? } catch { _ => return last }
+    if count == 0 || bytes.len() == 0 { return last }
+    bytes.byte(bytes.len()-1) == 49
+}
+
+fn activity(button: Obj, busy: bool, lang: str) needs { Cocoa } {
+    Cocoa.caption(button, ns(if busy { "●" } else { "" }))
+    Cocoa.image_position(button, if busy { 2 } else { 1 })
+    let label = if busy { tr(lang, "AI KaRiLaA is using this computer", "AI KaRiLaA использует компьютер", "AI KaRiLaA використовує комп’ютер") } else { "AI KaRiLaA" }
+    Cocoa.tooltip(button, ns(label))
+}
+
+fn update_app(app: Obj, exe: str, resources: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
+    Cocoa.activate(app, true)
+    let alert = Cocoa.new_obj(Cocoa.alerts())
+    defer Cocoa.release(alert)
+    Cocoa.title(alert, ns(tr(lang, "Update AI KaRiLaA?", "Обновить AI KaRiLaA?", "Оновити AI KaRiLaA?")))
+    Cocoa.detail(alert, ns(tr(lang,
+        "Download the signed release from GitHub, verify it and restart the app. Your settings and pairing will be kept.",
+        "Скачать подписанную версию с GitHub, проверить её и перезапустить приложение. Настройки и подключение сохранятся.",
+        "Завантажити підписану версію з GitHub, перевірити її та перезапустити програму. Налаштування й підключення збережуться.")))
+    let _ = Cocoa.button(alert, ns(tr(lang, "Update", "Обновить", "Оновити")))
+    let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
+    if Cocoa.modal(alert) != 1000 { return false }
+    if !progress(app, exe, "update", tr(lang, "Updating…", "Обновление…", "Оновлення…")) {
+        notify(tr(lang, "Couldn’t verify or install the update. Make sure the signed app is in a writable Applications folder.",
+            "Не удалось проверить или установить обновление. Убедитесь, что подписанное приложение находится в доступной для записи папке «Программы».",
+            "Не вдалося перевірити або встановити оновлення. Переконайтеся, що підписана програма розташована в доступній для запису папці «Програми»."))
+        return false
+    }
+    // Give the old single-instance application time to quit. Pass the
+    // installed path as an argument so spaces and shell characters stay data.
+    let cmd = std.sys.command("/bin/sh")
+    let dollar = "$"
+    cmd.args = ["-c", "sleep 1 && exec /usr/bin/open \"${dollar}1\"", "karilaa", "$resources/../.."]
+    let options = std.sys.SpawnOptions.piped()
+    options.detached = true
+    options.stdout = .Null
+    options.stderr = .Null
+    let opener = try { std.sys.spawn_io(cmd, options)? } catch { _ => return true }
+    match std.sys.IoChild.detach(move opener) {
+        .Ok { value: _ } => (),
+        std.Result.Err { error: std.sys.IoDetachError { child, error: _ } } => child.abort(),
+    }
+    true
+}

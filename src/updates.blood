@@ -1,0 +1,180 @@
+namespace karilaa
+
+const REPO: str = "karilaa-dev/ai-karilaa-client"
+struct Update { version: str, url: str, digest: str, size: u64 }
+
+fn release(json: str, installed: str, asset: str) -> Option<Update> {
+    try {
+        let meta = std.json.Value.parse(json)?
+        if (meta.get("draft")?.as_bool() ?? true) || (meta.get("prerelease")?.as_bool() ?? true) { return .None }
+        let tag = field_str(meta, "tag_name")
+        if !tag.starts_with("v") { return .None }
+        let version = tag[1..tag.len()].clone()
+        let .Some(current) = version_number(installed) else { return .None }
+        if (version_number(version) ?? 0) <= current { return .None }
+        let assets = meta.get("assets")?
+        for i in 0u64..assets.len() {
+            let item = assets.at(i)?
+            if field_str(item, "name") != asset { continue }
+            let size = item.get("size")?.as_u64() ?? 0
+            let digest = field_str(item, "digest")
+            if size == 0 || size > 64000000 || !digest.starts_with("sha256:") || digest.len() != 71 { return .None }
+            for j in 7u64..71u64 {
+                let c = digest.byte(j)
+                if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None }
+            }
+            // Construct a fixed origin and filename. Never run a URL or a
+            // command supplied by a paired website or release notes.
+            let url = "https://github.com/$REPO/releases/download/$tag/$asset"
+            return .Some(Update { version, url, digest, size })
+        }
+        .None
+    } catch { _ => .None }
+}
+
+fn download_cmd(url: str) -> std.sys.Command needs { std.sys.Env } {
+    let system = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
+    let cmd = std.sys.command(if windows() { join(system, "System32\\curl.exe") } else { "/usr/bin/curl" })
+    cmd.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "4",
+        "--connect-timeout", "10", "--max-time", "90", "-A", "AI-KaRiLaA-Desktop", url.clone()]
+    cmd.timeout_ns = 95000000000
+    cmd
+}
+
+fn check_update() -> Option<Update> needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    try {
+        let dir = std.path.parent_in(std.path.host_flavor(), std.os.self_path()?)?
+        let version = std.sys.Fs.read_text(join(dir, "VERSION"))?.trim()
+        let cmd = download_cmd("https://api.github.com/repos/$REPO/releases/latest")
+        cmd.args.push("--max-filesize")
+        cmd.args.push("1048576")
+        cmd.timeout_ns = 20000000000
+        let meta = std.sys.Process.run(cmd)?.stdout
+        let asset = if windows() { "ai-karilaa-windows-x64-setup.exe" } else { "ai-karilaa-macos-arm64.dmg" }
+        release(meta, version, asset)
+    } catch { _ => .None }
+}
+
+fn verified_download(update: Update, dest: str) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+    try {
+        let cmd = download_cmd(update.url)
+        cmd.args.push("--max-filesize")
+        cmd.args.push("${update.size}")
+        cmd.args.push("-o")
+        cmd.args.push(dest.clone())
+        let _ = std.sys.Process.run(cmd)?
+        let bytes = std.bytes.Bytes.new()
+        std.os.read_file(dest, mut bytes)?
+        if bytes.len() != update.size { return false }
+        let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+        update.digest == "sha256:$hash"
+    } catch { _ => false }
+}
+
+fn windows_update(path: str) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+    // Windows validates both signatures and timestamp chains. Match the
+    // publisher, so certificate renewal does not strand an older release.
+    try {
+        let worker = std.os.self_path()?
+        let cmd = std.sys.command(powershell())
+        let env: Vec<str> = []
+        for (key, value) in std.sys.Env.vars() {
+            let lower = std.text.ascii_lower_str(key)
+            if lower != "karilaa_current" && lower != "karilaa_next" { env.push("$key=$value") }
+        }
+        env.push("KARILAA_CURRENT=$worker")
+        env.push("KARILAA_NEXT=$path")
+        cmd.env = .Some(move env)
+        let dollar = "$"
+        cmd.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command",
+            "${dollar}a=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_CURRENT; ${dollar}b=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_NEXT; if (${dollar}a.Status -ne 'Valid' -or ${dollar}b.Status -ne 'Valid' -or ${dollar}a.SignerCertificate.Subject -ne ${dollar}b.SignerCertificate.Subject) { exit 1 }"]
+        cmd.timeout_ns = 45000000000
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch { _ => false }
+}
+
+fn native(tool: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(tool)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 60000000000
+    try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+}
+
+fn apple_team(app: str) -> str needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command("/usr/bin/codesign")
+        cmd.args = ["-dv", "--verbose=4", app.clone()]
+        for line in std.sys.Process.run(cmd)?.stderr.lines() {
+            if line.starts_with("TeamIdentifier=") && line.len() == 25 { return line[15..25].clone() }
+        }
+        ""
+    } catch { _ => "" }
+}
+
+fn mac_update(dmg: str, home: str, version: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    try {
+        let path = std.os.self_path()?
+        let app = std.text.strip_suffix(path, "/Contents/Resources/core/ka-client")?
+        if !app.ends_with(".app") || app.starts_with("/Volumes/") || app.contains("/AppTranslocation/") { return false }
+        let team = apple_team(app)
+        if team.is_empty() { return false }
+        let mount = join(home, "update-volume")
+        std.sys.Fs.make_dir_all(mount)?
+        if !native("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount.clone(), dmg.clone()]) { return false }
+        defer { let _ = native("/usr/bin/hdiutil", ["detach", mount.clone()]) }
+        let source = join(mount, "AI KaRiLaA.app")
+        let requirement = "anchor apple generic and identifier \"app.karilaa.ai.client\" and certificate leaf[subject.OU] = \"$team\""
+        if !native("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R", requirement.clone(), source.clone()]) { return false }
+        if !native("/usr/sbin/spctl", ["--assess", "--type", "execute", source.clone()]) { return false }
+        let parent = std.path.parent_in(.Posix, app)?
+        let create = std.sys.command("/usr/bin/mktemp")
+        create.args = ["-d", join(parent, ".karilaa-update.XXXXXXXX")]
+        let stage = std.sys.Process.run(create)?.stdout.trim()
+        if !stage.starts_with(join(parent, ".karilaa-update.")) { return false }
+        let next = join(stage, "AI KaRiLaA.app")
+        let previous = join(stage, "previous.app")
+        let keep = false
+        defer { if !keep { let _ = native("/bin/rm", ["-rf", stage.clone()]) } }
+        if !native("/usr/bin/ditto", [source.clone(), next.clone()]) { return false }
+        if !native("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R", requirement.clone(), next.clone()]) { return false }
+        if std.sys.Fs.read_text(join(next, "Contents/Resources/core/VERSION"))?.trim() != version { return false }
+        std.os.rename(app, previous)?
+        try { std.os.rename(next, app)? } catch { _ => {
+            keep = true
+            try { std.os.rename(previous, app)?; keep = false } catch { _ => () }
+            return false
+        } }
+        true
+    } catch { _ => false }
+}
+
+fn perform_update(home: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let .Some(update) = check_update() else { return false }
+    try {
+        let suffix = std.enc.hex_str(std.sys.Random.bytes(12)?.view_of())
+        let ext = if windows() { "exe" } else { "dmg" }
+        let path = join(home, "update-$suffix.$ext")
+        defer std.os.unlink_quiet(path)
+        if !verified_download(update, path) { return false }
+        if windows() {
+            if !windows_update(path) { return false }
+            std.os.rename(path, join(home, "client-update.exe"))?
+            return true
+        }
+        if std.os.target() is .MacOs { return mac_update(path, home, update.version) }
+        false
+    } catch { _ => false }
+}
+
+test "only newer stable releases from the pinned repository qualify" {
+    let digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let json = "{\"tag_name\":\"v0.0.10\",\"prerelease\":false,\"draft\":false,\"assets\":[{\"name\":\"win.exe\",\"size\":8,\"digest\":\"$digest\"}]}"
+    assert release(json, "0.0.2", "win.exe").is_some()
+    assert !release(json, "0.0.10", "win.exe").is_some()
+    assert !release(json, "1.0.0", "win.exe").is_some()
+    assert !release(json, "0.0.2", "other.exe").is_some()
+    assert !release(json.replace("v0.0.10", "v0.0.10/other"), "0.0.2", "win.exe").is_some()
+    assert !release(json.replace("false", "true"), "0.0.2", "win.exe").is_some()
+    assert !release(json.replace("sha256:", "missing"), "0.0.2", "win.exe").is_some()
+}

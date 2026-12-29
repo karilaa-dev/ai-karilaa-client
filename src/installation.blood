@@ -9,9 +9,10 @@ fn installed_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     }
     let user = std.sys.Env.var_non_empty(if windows() { "USERPROFILE" } else { "HOME" }) ?? ""
     let paths: Vec<str> = []
-    if std.sys.which("codex", .BinaryOnly) is .Some(found) { paths.push(found) }
     let remembered = try { std.sys.Fs.read_text(join(home, "codex.path"))?.trim() } catch { _ => "" }
     if !remembered.is_empty() { paths.push(remembered) }
+    if std.sys.which("codex", .BinaryOnly) is .Some(found) { paths.push(found) }
+    paths.push(standalone_path())
     if windows() {
         paths.push(join(user, ".local\\bin\\codex.exe"))
         let roots: Vec<str> = []
@@ -53,22 +54,78 @@ fn powershell() -> str needs { std.sys.Env } {
     join(std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows", "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
 }
 
-fn check_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let .Some(exe) = installed_codex(home) else { return .None }
+fn standalone_path() -> str needs { std.sys.Env } {
+    if windows() {
+        let local = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? ""
+        return join(local, "Programs\\OpenAI\\Codex\\bin\\codex.exe")
+    }
+    join(std.sys.Env.var_non_empty("HOME") ?? "", ".local/bin/codex")
+}
+
+fn check_shell() -> bool needs { std.sys.Env, std.sys.Process } {
+    if !windows() { return true }
     try {
-        if windows() {
-            let shell = std.sys.command(powershell())
-            shell.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", "exit 0"]
-            shell.timeout_ns = 10000000000
-            let _ = std.sys.Process.run(shell)?
-        }
+        let shell = std.sys.command(powershell())
+        shell.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", "exit 0"]
+        shell.timeout_ns = 10000000000
+        let _ = std.sys.Process.run(shell)?
+        true
+    } catch { _ => false }
+}
+
+fn compatible(home: str, exe: str) -> bool needs { std.sys.Env, std.sys.Process } {
+    if !absolute(exe, windows()) { return false }
+    try {
+        let version = executor_command(exe, home)
+        version.args = ["--version"]
+        version.timeout_ns = 10000000000
+        if !supported_codex(std.sys.Process.run(version)?.stdout) { return false }
         let cmd = executor_command(exe, home)
         cmd.args = ["exec-server", "--help"]
         cmd.timeout_ns = 15000000000
-        let output = std.sys.Process.run(cmd)?
-        if !output.stdout.contains("--listen") { return .None }
-        .Some(move exe)
-    } catch { _ => .None }
+        std.sys.Process.run(cmd)?.stdout.contains("--listen")
+    } catch { _ => false }
+}
+
+fn check_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !check_shell() { return .None }
+    let exe = installed_codex(home) ?? ""
+    if compatible(home, exe) { return .Some(move exe) }
+    if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return .None }
+    let fresh = standalone_path()
+    if fresh != exe && compatible(home, fresh) { return .Some(move fresh) }
+    .None
+}
+
+// Called only by a local setup action after the user accepts the prompt.
+// Run the upstream installer as the signed-in user without a terminal.
+fn install_codex(home: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    if !check_shell() || std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return false }
+    try {
+        let cmd = std.sys.command(if windows() { powershell() } else { "/bin/sh" })
+        if windows() {
+            cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                "Invoke-RestMethod -ErrorAction Stop -Uri https://chatgpt.com/codex/install.ps1 | Invoke-Expression"]
+        } else {
+            let fetch = std.sys.command("/usr/bin/curl")
+            fetch.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+                "--max-time", "30", "https://chatgpt.com/codex/install.sh"]
+            let script = std.sys.Process.run(fetch)?.stdout
+            if !script.starts_with("#!") { return false }
+            cmd.args = ["-c", script]
+        }
+        let env: Vec<str> = ["CODEX_NON_INTERACTIVE=1"]
+        for key in ["HOME", "PATH", "LANG", "SHELL", "TMP", "TEMP", "TMPDIR", "USER", "LOGNAME",
+            "SystemDrive", "SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+            "ProgramFiles", "ProgramData", "PUBLIC", "USERNAME", "HOMEDRIVE", "HOMEPATH", "WINDIR", "CODEX_HOME"] {
+            if std.sys.Env.var_non_empty(key) is .Some(v) { env.push("$key=$v") }
+        }
+        cmd.env = .Some(move env)
+        cmd.cwd = home.clone()
+        cmd.timeout_ns = 300000000000
+        let _ = std.sys.Process.run(cmd)?
+        compatible(home, standalone_path())
+    } catch { _ => false }
 }
 
 // Exercise the official Windows sandbox with the user's own Codex home.

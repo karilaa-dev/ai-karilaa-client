@@ -11,7 +11,13 @@ fn project_url(url: str, folder: str, win: bool) -> bool {
     let path = ""
     let start = if win { 8u64 } else { 7u64 }
     try { std.enc.push_percent_decode(mut path, url[start..url.len()])? } catch { _ => return false }
-    if win { return path == folder.replace("\\", "/") }
+    if path.ends_with("/") { path = path[0..path.len()-1].clone() }
+    if win {
+        let wanted = folder.replace("\\", "/")
+        return path.len() >= 3 && wanted.len() >= 3 && path.byte(1) == 58
+            && (path.byte(0) | 32) == (wanted.byte(0) | 32)
+            && path[1..path.len()] == wanted[1..wanted.len()]
+    }
     path == folder
 }
 
@@ -25,6 +31,11 @@ fn project_scope(scope: std.json.Value, folder: str, win: bool) -> bool {
 
 fn auto_packet(packet: std.json.Value, folder: str, win: bool, level: str) -> bool {
     let method = field_str(packet, "method")
+    // Responses do not request a process or a filesystem action.
+    if method.is_empty() {
+        return try { let _ = packet.get("id")?; let _ = packet.get("result")?; true }
+            catch { _ => try { let _ = packet.get("id")?; let _ = packet.get("error")?; true } catch { _ => false } }
+    }
     match method {
         "initialize" | "initialized" | "environment/info" | "process/terminate" | "process/writeStdin" |
         "process/resizePty" | "process/read" | "process/closeStdin" | "fs/getMetadata" => return true,
@@ -67,6 +78,9 @@ test "Auto requires the native restricted profile on the paired project" {
     assert !auto_packet(std.json.Value.parse(raw.replace("managed", "disabled"))?, "/work space", false, "")
     assert !auto_packet(std.json.Value.parse(raw.replace("read", "write"))?, "/work space", false, "")
     assert !auto_packet(std.json.Value.parse("{\"method\":\"process/start\",\"params\":{\"sandbox\":null}}")?, "/work space", false, "")
+    assert project_url("file:///Users/qa/Some%20Folder/", "/Users/qa/Some Folder", false)
+    assert !project_url("file:///Users/qa/Some%20Folder/../", "/Users/qa/Some Folder", false)
+    assert project_url("file:///c%3A/Work/", "C:/Work", true)
     assert project_url("file:///C:/My%20Project", "C:\\My Project", true)
     assert !project_url("file://other/C:/My%20Project", "C:\\My Project", true)
 }

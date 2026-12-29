@@ -1,9 +1,25 @@
 namespace status
 
-fn check_message(lang: str) -> str {
-    tr(lang, "Install or update OpenAI Codex CLI, then reopen AI KaRiLaA. The client requires codex exec-server.",
-        "Установите или обновите OpenAI Codex CLI с поддержкой codex exec-server и снова откройте AI KaRiLaA.",
-        "Установіть або оновіть OpenAI Codex CLI з підтримкою codex exec-server і знову відкрийте AI KaRiLaA.")
+fn ensure_codex(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
+    if invoke(exe, "check", "") { return true }
+    Cocoa.activate(app, true)
+    let alert = Cocoa.new_obj(Cocoa.alerts())
+    defer Cocoa.release(alert)
+    Cocoa.title(alert, ns(tr(lang, "Install or update Codex CLI?", "Установить или обновить Codex CLI?", "Установити чи оновити Codex CLI?")))
+    Cocoa.detail(alert, ns(tr(lang,
+        "AI KaRiLaA needs a recent Codex CLI for the sandbox. Run OpenAI’s installer from chatgpt.com for your account? It may also update your command search path.",
+        "Для песочницы нужен актуальный Codex CLI. Запустить установщик OpenAI с chatgpt.com для вашей учётной записи? Он может обновить переменную PATH.",
+        "Для пісочниці потрібен актуальний Codex CLI. Запустити інсталятор OpenAI з chatgpt.com для вашого облікового запису? Він може оновити змінну PATH.")))
+    let _ = Cocoa.button(alert, ns(tr(lang, "Install or update", "Установить или обновить", "Установити чи оновити")))
+    let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
+    if Cocoa.modal(alert) != 1000 { return false }
+    if progress(app, exe, "install-codex", tr(lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…"))
+        && invoke(exe, "check", "") { return true }
+    notify(tr(lang,
+        "Couldn’t verify Codex CLI. Check your connection and try again. The client requires Codex CLI 0.177.1 or later with exec-server.",
+        "Не удалось проверить Codex CLI. Проверьте подключение и повторите попытку. Нужен Codex CLI 0.177.1 или новее с exec-server.",
+        "Не вдалося перевірити Codex CLI. Перевірте підключення й повторіть спробу. Потрібен Codex CLI 0.177.1 або новіший з exec-server."))
+    false
 }
 
 fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
@@ -58,9 +74,8 @@ fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
             notify(tr(lang, "Enter the website, code and absolute folder path.", "Укажите сайт, код и полный путь к папке.", "Укажіть сайт, код і повний шлях до папки."))
             continue
         }
-        if !invoke(exe, "check", "") { notify(check_message(lang)); continue }
         let allow = Cocoa.state(full) == 1
-        if allow && !authorize(app, target, home, lang) { continue }
+        if allow && !authorize(app, target, lang) { continue }
         if invoke(exe, "setup", "$website\n$pairing\n$computer\n$path\n") {
             save("AllowFullAccess", if allow { "yes" } else { "no" })
             Cocoa.set_text(code, ns(""))

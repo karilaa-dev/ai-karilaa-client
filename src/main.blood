@@ -96,17 +96,38 @@ pub fn main() -> u8 {
             return 42
         }
         try { std.sys.Fs.make_dir_all(home)? } catch { _ => return 1 }
+        if args.len() == 1 && args[0] == "updates" {
+            loop {
+                let event: [u8; 1] = [if check_update().is_some() { 49 } else { 48 }]
+                let ok = try { std.sys.Stdio.write_out_or_broken_pipe(event)? } catch { _ => false }
+                if !ok { return 0 }
+                std.time.sleep(std.time.seconds(14400))
+            }
+        }
+        if args.len() == 1 && args[0] == "update" {
+            if perform_update(home) { return 0 }
+            return 1
+        }
         if args.len() == 2 && args[0] == "probe" {
             if probe_windows(home, args[1]) { return 0 }
             return 1
+        }
+        if args.len() == 1 && args[0] == "shell" {
+            if check_shell() { return 0 }
+            return 1
+        }
+        if args.len() == 1 && args[0] == "install-codex" {
+            if !install_codex(home) || !save_private(home, "codex.path", standalone_path()) { return 43 }
+            return 0
         }
         let .Some(exe) = check_codex(home) else {
             std.sys.Stdio.eprintln("Install or update OpenAI Codex CLI (exec-server required). Windows also requires PowerShell.")
             return 43
         }
+        let previous = try { std.sys.Fs.read_text(join(home, "codex.path"))?.trim() } catch { _ => "" }
+        if previous != exe && !save_private(home, "codex.path", exe) { return 1 }
         if args.len() == 1 && args[0] == "check" { return 0 }
         if args.len() == 1 && args[0] == "setup" {
-            if !save_private(home, "codex.path", exe) { return 1 }
             let fields = try { std.sys.Stdio.read_all_bytes(16384)?.to_str()?.lines() } catch { _ => return 1 }
             if fields.len() != 4 { return 1 }
             let site = fields[0].trim()
@@ -119,11 +140,11 @@ pub fn main() -> u8 {
             }
         }
         let .Some(cfg) = read_config(home) else { return 42 }
-        if args.len() < 1 || args[0] != "run" || args.len() > 2 { return 1 }
+        if args.len() < 1 || (args[0] != "run" && args[0] != "tray") || args.len() > 2 { return 1 }
         if args.len() == 2 && args[1] != "--enable-full-access" { return 1 }
         let delay: i64 = 1
         loop {
-            if connect(home, cfg, args.len() == 2) {
+            if connect(home, cfg, args.len() == 2, args[0] == "tray") {
                 // Forget the revoked token so the next launch offers setup again.
                 if read_config(home) is .Some(current) && current.Token == cfg.Token {
                     std.os.unlink_quiet(join(home, "connection.json"))

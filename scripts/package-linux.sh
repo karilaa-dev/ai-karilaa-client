@@ -2,12 +2,18 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 [[ "$(uname -s)" == Linux ]] || { echo "Build on Linux." >&2; exit 1; }
-name=ai-karilaa-linux-$(uname -m)
+case "$(uname -m)" in
+  x86_64|amd64) name=ai-karilaa-linux-x86_64 ;;
+  aarch64|arm64) name=ai-karilaa-linux-aarch64 ;;
+  *) echo "Unsupported Linux architecture." >&2; exit 1 ;;
+esac
 mkdir -p "$root/dist"
 work=$(mktemp -d "$root/dist/build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/$name/core"
 "$root/scripts/build-core.sh" "$work/$name/core"
 cp "$root/platform/linux/"{ai-karilaa.service,install.sh,access.sh} "$work/$name/"
+cp "$root/VERSION" "$work/$name/"
+install -m 755 "$root/install.sh" "$work/$name/update.sh"
 tar -C "$work" -czf "$root/dist/$name.tar.gz" "$name"
 printf '%s\n' "$root/dist/$name.tar.gz"

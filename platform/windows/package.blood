@@ -3,7 +3,7 @@ Package {
   entry: "tray.main"
   toolchain: "0.0.26"
   ffi: Ffi {
-    symbols: ["LocalAlloc","LocalFree","OleInitialize","OleUninitialize","SHBrowseForFolderW","SHGetPathFromIDListEx","CoTaskMemFree","CreateWindowExW", "DestroyWindow", "GetWindowTextW", "SetWindowTextW", "ShowWindow", "SendMessageW", "SetWindowLongPtrW", "DefWindowProcW", "PostMessageW", "PeekMessageW", "DispatchMessageW", "TranslateMessage", "LoadImageW", "DestroyIcon", "SetForegroundWindow", "GetCursorPos", "CreatePopupMenu", "TrackPopupMenu", "AppendMenuW", "DestroyMenu", "Shell_NotifyIconW", "GetStockObject", "MessageBoxW", "ka_window_proc", "CreateMutexW", "GetLastError", "CloseHandle", "RegSetKeyValueW", "RegDeleteKeyValueW", "IsDialogMessageW", "SetFocus", "GetUserDefaultUILanguage", "GetTickCount64", "EnableWindow", "SHGetFolderPathW"]
+    symbols: ["LocalAlloc","LocalFree","OleInitialize","OleUninitialize","SHBrowseForFolderW","SHGetPathFromIDListEx","CoTaskMemFree","CreateWindowExW", "DestroyWindow", "GetWindowTextW", "SetWindowTextW", "ShowWindow", "SendMessageW", "SetWindowLongPtrW", "DefWindowProcW", "PostMessageW", "PeekMessageW", "DispatchMessageW", "TranslateMessage", "LoadImageW", "DestroyIcon", "SetForegroundWindow", "GetCursorPos", "CreatePopupMenu", "TrackPopupMenu", "AppendMenuW", "DestroyMenu", "Shell_NotifyIconW", "ShellExecuteW", "GetStockObject", "MessageBoxW", "ka_window_proc", "CreateMutexW", "GetLastError", "CloseHandle", "RegSetKeyValueW", "RegDeleteKeyValueW", "IsDialogMessageW", "SetFocus", "GetUserDefaultUILanguage", "GetTickCount64", "EnableWindow", "SHGetFolderPathW"]
     windows: Link { libs: ["user32", "shell32", "gdi32", "advapi32", "kernel32","ole32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
   }
 }

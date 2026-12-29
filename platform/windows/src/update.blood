@@ -1,0 +1,80 @@
+namespace tray
+
+// The core sends one ASCII byte per transition. A delayed UI tick may receive
+// more than one transition, so keep the most recent state.
+fn read_flag(mut child: std.sys.IoChild, current: bool) -> bool {
+    let bytes = std.bytes.Bytes.new()
+    let n = try { child.read_stdout_within(mut bytes, 0)? } catch {
+        std.sys.IoError { kind, path: _ } => return current && kind is .TimedOut,
+    }
+    if n == 0 { return false }
+    bytes.byte(n - 1) == 49
+}
+
+struct Activity {
+    idle: std.bytes.Bytes,
+    busy: std.bytes.Bytes,
+    active: bool = false,
+}
+
+fn refresh(mut activity: Activity, mut worker: std.sys.IoChild) needs { Win } {
+    let active = read_flag(mut worker, activity.active)
+    if active == activity.active { return }
+    activity.active = active
+    if active { let _ = Win.notify(1, activity.busy) }
+    else { let _ = Win.notify(1, activity.idle) }
+}
+
+fn failed_update(w: u64, lang: str) -> bool needs { Win } {
+    let _ = Win.alert(w, wide(tr(lang,
+        "Could not verify or start the update. Your current version is still running. Try again later.",
+        "Не удалось проверить или запустить обновление. Текущая версия продолжает работать. Повторите попытку позже.",
+        "Не вдалося перевірити або запустити оновлення. Поточна версія продовжує працювати. Спробуйте пізніше.")), wide("AI KaRiLaA"), 48)
+    false
+}
+
+fn update(w: u64, base: str, state: str, lang: str, mut worker: std.sys.IoChild, mut activity: Activity) -> bool
+    needs { Win, std.sys.Process, std.sys.Clock } {
+    refresh(mut activity, mut worker)
+    if activity.active { return false }
+    if Win.alert(w, wide(tr(lang,
+        "Download and install the verified update? AI KaRiLaA will restart. Your pairing and settings will stay in place.",
+        "Скачать и установить проверенное обновление? AI KaRiLaA перезапустится. Подключение и настройки сохранятся.",
+        "Завантажити й установити перевірене оновлення? AI KaRiLaA перезапуститься. Підключення й налаштування збережуться.")),
+        wide("AI KaRiLaA"), 0x124) != 6 { return false }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    options.stdout = .Null
+    let download = try { std.sys.spawn_io(core(base, "update"), options)? } catch { _ => return failed_update(w, lang) }
+    loop {
+        let event = poll(w, false)
+        let action = if event == 9 { downloading_menu(w, lang) } else { event }
+        if action == 3 || action == 6 { download.abort(); return action == 3 }
+        // Work can start while the confirmation or the download is in progress.
+        refresh(mut activity, mut worker)
+        if activity.active {
+            download.abort()
+            let _ = Win.alert(w, wide(tr(lang,
+                "The computer is busy. Try updating again when work finishes.",
+                "Компьютер занят. Повторите обновление после завершения работы.",
+                "Комп’ютер зайнятий. Повторіть оновлення після завершення роботи.")), wide("AI KaRiLaA"), 64)
+            return false
+        }
+        let status = try { download.try_wait()? } catch { _ => { download.abort(); return failed_update(w, lang) } }
+        if status is .Some(exit) {
+            download.abort()
+            let success = match exit {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+            if !success { return failed_update(w, lang) }
+            // Only the core can stage the verified installer. ShellExecute puts
+            // it outside the lifetime of the tray's managed worker processes.
+            let result = Win.launch(w, wide("open"), wide(at(state, "client-update.exe")),
+                wide("/UPDATE=1 /SILENT /NORESTART /LANG=$lang"), wide(state), 1)
+            if result <= 32 { return failed_update(w, lang) }
+            return true
+        }
+        std.time.sleep(std.time.millis(40))
+    }
+}

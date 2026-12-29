@@ -34,8 +34,15 @@ Source: "{#Files}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{userprograms}\AI KaRiLaA"; Filename: "{app}\AI KaRiLaA.exe"; IconFilename: "{app}\logo.ico"
 
 [Run]
-Filename: "{app}\AI KaRiLaA.exe"; Parameters: "{language}"; Description: "{cm:Connect}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\AI KaRiLaA.exe"; Parameters: "{language}"; Description: "{cm:Connect}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: not IsUpdate
+Filename: "{app}\AI KaRiLaA.exe"; Flags: nowait runasoriginaluser; Check: IsUpdate
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "AI KaRiLaA"; Flags: dontcreatekey uninsdeletevalue
 Root: HKCU; Subkey: "Software\AI Karilaa"; Flags: uninsdeletekey
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
