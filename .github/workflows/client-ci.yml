@@ -46,7 +46,9 @@ jobs:
         run: ./scripts/test-windows.ps1
       - name: Build the macOS client
         if: runner.os == 'macOS'
-        run: ./scripts/build-core.sh "$RUNNER_TEMP/core"
+        run: |
+          ./scripts/package-macos.sh
+          hdiutil verify dist/*.dmg
       - name: Build Linux installer and verify user service
         if: runner.os == 'Linux'
         run: |

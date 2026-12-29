@@ -1,0 +1,159 @@
+namespace status
+
+fn command(exe: str, action: str) -> std.sys.Command {
+    let cmd = std.sys.command(exe)
+    cmd.args = [action.clone()]
+    cmd
+}
+
+fn invoke(exe: str, action: str, data: str) -> bool needs { std.sys.Process } {
+    try {
+        let child = std.sys.spawn_io(command(exe, action), std.sys.SpawnOptions.piped())?
+        if !data.is_empty() {
+            try { child.write_all(data)? } catch { _ => { child.abort(); return false } }
+        }
+        child.close_stdin()
+        match child.close_exit()? {
+            .Code { code } => code == 0,
+            _ => false,
+        }
+    } catch { _ => false }
+}
+
+fn notify(message: str) needs { Cocoa } {
+    let alert = Cocoa.new_obj(Cocoa.alerts())
+    defer Cocoa.release(alert)
+    Cocoa.title(alert, ns("AI KaRiLaA"))
+    Cocoa.detail(alert, ns(message))
+    let _ = Cocoa.modal(alert)
+}
+
+fn input(view_box: Obj, title: str, y: f64, secure: bool) -> Obj needs { Cocoa } {
+    let label = Cocoa.label(Cocoa.fields(), ns(title))
+    Cocoa.set_frame(label, Rect { x: 0.0, y: y + 27.0, width: 400.0, height: 19.0 })
+    Cocoa.add(view_box, label)
+    let cls = if secure { Cocoa.passwords() } else { Cocoa.fields() }
+    let field = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(cls), Rect { x: 0.0, y, width: 400.0, height: 24.0 }))
+    Cocoa.add(view_box, field)
+    field
+}
+
+fn setup(app: Obj, exe: str) -> bool needs { Cocoa, std.sys.Process } {
+    Cocoa.activate(app, true)
+    let alert = Cocoa.new_obj(Cocoa.alerts())
+    defer Cocoa.release(alert)
+    Cocoa.title(alert, ns("Connect AI KaRiLaA"))
+    Cocoa.detail(alert, ns("While active, this app lets the website and potentially its owner run commands and read files on your Mac. Auto limits changes to the project. Full access can modify any file your account can write. Only connect to a website you trust."))
+    let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 172.0 }))
+    let url = input(form, "Website address", 120.0, false)
+    let code = input(form, "One-time code from Settings → Computers", 62.0, true)
+    let name = input(form, "Computer name", 4.0, false)
+    Cocoa.set_text(name, ns("My Mac"))
+    Cocoa.accessory(alert, form)
+    let _ = Cocoa.button(alert, ns("Choose folder and connect…"))
+    let _ = Cocoa.button(alert, ns("Cancel"))
+    loop {
+        if Cocoa.modal(alert) != 1000 { return false }
+        let site = string(Cocoa.text(url))
+        let token = string(Cocoa.text(code))
+        let computer = string(Cocoa.text(name))
+        if site.is_empty() || computer.is_empty() || token.is_empty() { notify("Fill in all three fields."); continue }
+        let panel = Cocoa.panel(Cocoa.panels())
+        Cocoa.dirs(panel, true)
+        Cocoa.files(panel, false)
+        Cocoa.create(panel, true)
+        if Cocoa.modal(panel) != 1 { continue }
+        let .Some(folder) = Cocoa.url(panel) else { continue }
+        let path = string(Cocoa.path(folder))
+        let data = "$site\n$token\n$computer\n$path\n"
+        if invoke(exe, "setup", data) { Cocoa.set_text(code, ns("")); return true }
+        notify("Pairing failed. Check your website address, code and folder.")
+    }
+}
+
+fn option(menu: Obj, target: Obj, sel: u64, label: str) -> Obj needs { Cocoa } {
+    let item = Cocoa.option(menu, ns(label), sel, ns(""))
+    Cocoa.target(item, target)
+    item
+}
+
+fn selected(item: Obj) -> bool needs { Cocoa } {
+    if Cocoa.tag(item) != 1 { return false }
+    Cocoa.mark(item, 0)
+    true
+}
+
+fn step(app: Obj) needs { Cocoa } {
+    let pool = Cocoa.new_obj(Cocoa.pool_class())
+    defer Cocoa.drain(pool)
+    let until = Cocoa.after(Cocoa.dates(), 0.15)
+    if Cocoa.event(app, std.u64.MAX, until, ns("kCFRunLoopDefaultMode"), true) is .Some(event) { Cocoa.send_event(app, event) }
+    Cocoa.update(app)
+}
+
+fn run(app: Obj, exe: str, resources: str, state: str, verify: bool) -> u8
+    needs { Cocoa, std.sys.Process, std.sys.Fs } {
+    let .Some(image) = icon("$resources/Tray.png") else { return 1 }
+    let .Some(cls) = Cocoa.subclass(Cocoa.objects(), c"KarilaaTrayController", 0) else { return 1 }
+    let sel = Cocoa.selector(c"choose:")
+    if !Cocoa.add_method(cls, sel, Cocoa.click(), c"v@:@") { return 1 }
+    Cocoa.register(cls)
+    let target = Cocoa.new_obj(cls)
+    defer Cocoa.release(target)
+    let menu = Cocoa.new_obj(Cocoa.menus())
+    defer Cocoa.release(menu)
+    let login = option(menu, target, sel, "Auto start")
+    let disable = option(menu, target, sel, "Disable Auto mode")
+    let close = option(menu, target, sel, "Close")
+    if verify { return 0 }
+    if !invoke(exe, "status", "") && !setup(app, exe) { return 0 }
+    let bar = Cocoa.bar(Cocoa.bars())
+    let item = Cocoa.item(bar, -2.0)
+    defer Cocoa.remove(bar, item)
+    let button = Cocoa.status_button(item)
+    Cocoa.set_image(button, image)
+    Cocoa.tooltip(button, ns("AI KaRiLaA"))
+    Cocoa.set_menu(item, menu)
+    let service = Cocoa.login(Cocoa.services())
+    let disabled = try { std.sys.Fs.read_text(state)? == "disabled" } catch { _ => false }
+    loop {
+        let cmd = command(exe, "run")
+        if disabled { cmd.args.push("--disable-auto") }
+        Cocoa.check(disable, if disabled { 1 } else { 0 })
+        let worker = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
+        loop {
+            let enabled = Cocoa.login_status(service) == 1
+            Cocoa.check(login, if enabled { 1 } else { 0 })
+            step(app)
+            if selected(close) { worker.abort(); return 0 }
+            if selected(login) {
+                let ok = if enabled { Cocoa.disable(service, 0) } else { Cocoa.enable(service, 0) }
+                if !ok || Cocoa.login_status(service) == 2 { notify("Check Login Items in System Settings to allow AI KaRiLaA to start at login.") }
+            }
+            if selected(disable) {
+                disabled = !disabled
+                try { std.sys.write_text(state, if disabled { "disabled" } else { "" })? } catch { _ => notify("Could not save your Auto preference.") }
+                worker.abort()
+                break
+            }
+            let status = try { worker.try_wait()? } catch { _ => { worker.abort(); return 1 } }
+            if status.is_some() { worker.abort(); return 0 }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, Cocoa } {
+        let pool = Cocoa.new_obj(Cocoa.pool_class())
+        defer Cocoa.drain(pool)
+        let app = Cocoa.app(Cocoa.app_class())
+        let _ = Cocoa.policy(app, 1)
+        Cocoa.launch(app)
+        let base = try { std.path.parent_in(.Posix, std.os.self_path()?)? } catch { _ => return 1 }
+        let resources = "$base/../Resources"
+        let home = std.sys.Env.var_non_empty("HOME") ?? return 1
+        let args = std.os.args()
+        run(app, "$resources/core/ka-client", resources, "$home/Library/Application Support/AI Karilaa/tray.txt",
+            args.len() == 1 && args[0] == "--verify")
+    }
+}

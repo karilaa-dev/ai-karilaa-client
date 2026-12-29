@@ -1,0 +1,131 @@
+namespace status
+
+@derive(Copy)
+@repr(transparent)
+struct Obj { priv raw: u64 }
+
+@repr(C)
+struct Size { width: f64, height: f64 }
+@repr(C)
+struct Rect { x: f64, y: f64, width: f64, height: f64 }
+
+extern service Cocoa {
+    @objc_class("NSApplication") fn app_class() -> Obj;
+    @objc_class("NSAutoreleasePool") fn pool_class() -> Obj;
+    @objc_class("NSString") fn strings() -> Obj;
+    @objc_class("NSAlert") fn alerts() -> Obj;
+    @objc_class("NSView") fn views() -> Obj;
+    @objc_class("NSTextField") fn fields() -> Obj;
+    @objc_class("NSSecureTextField") fn passwords() -> Obj;
+    @objc_class("NSOpenPanel") fn panels() -> Obj;
+    @objc_class("NSStatusBar") fn bars() -> Obj;
+    @objc_class("NSMenu") fn menus() -> Obj;
+    @objc_class("NSDate") fn dates() -> Obj;
+    @objc_class("NSImage") fn images() -> Obj;
+    @objc_class("NSObject") fn objects() -> Obj;
+    @objc_class("NSURL") fn urls() -> Obj;
+    @objc_class("CIFilter") fn filters() -> Obj;
+    @objc_class("CIImage") fn sources() -> Obj;
+    @objc_class("NSCIImageRep") fn representations() -> Obj;
+    @objc_class("CIVector") fn vectors() -> Obj;
+    @objc_class("SMAppService") fn services() -> Obj;
+
+    @objc("new") fn new_obj(cls: Obj) -> Obj;
+    @objc("alloc") fn alloc(cls: Obj) -> Obj;
+    @objc("release") fn release(item: Obj);
+    @objc("autorelease") fn autorelease(item: Obj) -> Obj;
+    @objc("drain") fn drain(pool: Obj);
+    @objc("stringWithUTF8String:") fn string(cls: Obj, value: std.ffi.CStr) -> Obj;
+    @objc("UTF8String") fn utf8(o: Obj) -> std.ffi.CStr;
+    @objc("sharedApplication") fn app(o: Obj) -> Obj;
+    @objc("setActivationPolicy:") fn policy(o: Obj, p: i64) -> bool;
+    @objc("finishLaunching") fn launch(app: Obj);
+    @objc("activateIgnoringOtherApps:") fn activate(app: Obj, active: bool);
+    @objc("setMessageText:") fn title(alert: Obj, v: Obj);
+    @objc("setInformativeText:") fn detail(alert: Obj, v: Obj);
+    @objc("setAccessoryView:") fn accessory(alert: Obj, v: Obj);
+    @objc("addButtonWithTitle:") fn button(alert: Obj, v: Obj) -> Obj;
+    @objc("runModal") fn modal(panel: Obj) -> i64;
+    @objc("initWithFrame:") fn frame(o: Obj, move bounds: Rect) -> Obj;
+    @objc("addSubview:") fn add(parent: Obj, child: Obj);
+    @objc("setStringValue:") fn set_text(field: Obj, text: Obj);
+    @objc("stringValue") fn text(field: Obj) -> Obj;
+    @objc("labelWithString:") fn label(cls: Obj, label: Obj) -> Obj;
+    @objc("setFrame:") fn set_frame(o: Obj, move bounds: Rect);
+    @objc("openPanel") fn panel(cls: Obj) -> Obj;
+    @objc("setCanChooseDirectories:") fn dirs(panel: Obj, v: bool);
+    @objc("setCanChooseFiles:") fn files(panel: Obj, v: bool);
+    @objc("setCanCreateDirectories:") fn create(panel: Obj, v: bool);
+    @objc("URL") fn url(panel: Obj) -> Option<Obj>;
+    @objc("path") fn path(url: Obj) -> Obj;
+    @objc("systemStatusBar") fn bar(cls: Obj) -> Obj;
+    @objc("statusItemWithLength:") fn item(bar: Obj, size: f64) -> Obj;
+    @objc("removeStatusItem:") fn remove(bar: Obj, item: Obj);
+    @objc("button") fn status_button(item: Obj) -> Obj;
+    @objc("setImage:") fn set_image(btn: Obj, image: Obj);
+    @objc("setToolTip:") fn tooltip(btn: Obj, title: Obj);
+    @objc("fileURLWithPath:") fn file_url(cls: Obj, path: Obj) -> Obj;
+    @objc("imageWithContentsOfURL:") fn source(cls: Obj, path: Obj) -> Option<Obj>;
+    @objc("filterWithName:") fn filter(cls: Obj, name: Obj) -> Obj;
+    @objc("vectorWithX:Y:Z:W:") fn vector(cls: Obj, x: f64, y: f64, z: f64, w: f64) -> Obj;
+    @objc("setValue:forKey:") fn set(o: Obj, v: Obj, k: Obj);
+    @objc("outputImage") fn output(filter: Obj) -> Obj;
+    @objc("initWithCIImage:") fn representation(obj: Obj, image: Obj) -> Obj;
+    @objc("initWithSize:") fn image(obj: Obj, move size: Size) -> Obj;
+    @objc("addRepresentation:") fn add_rep(o: Obj, rep: Obj);
+    @objc("setSize:") fn resize(o: Obj, move size: Size);
+    @objc("setTemplate:") fn template_image(o: Obj, mask: bool);
+    @objc("setMenu:") fn set_menu(item: Obj, menu: Obj);
+    @objc("addItemWithTitle:action:keyEquivalent:") fn option(menu: Obj, title: Obj, sel: u64, key: Obj) -> Obj;
+    @objc("setTarget:") fn target(item: Obj, target: Obj);
+    @objc("state") fn state(item: Obj) -> i64;
+    @objc("setState:") fn check(item: Obj, state: i64);
+    @objc("tag") fn tag(item: Obj) -> i64;
+    @objc("setTag:") fn mark(item: Obj, tag: i64);
+    @objc("mainAppService") fn login(cls: Obj) -> Obj;
+    @objc("status") fn login_status(service: Obj) -> i64;
+    @objc("registerAndReturnError:") fn enable(service: Obj, err: u64) -> bool;
+    @objc("unregisterAndReturnError:") fn disable(service: Obj, err: u64) -> bool;
+    @objc("dateWithTimeIntervalSinceNow:") fn after(cls: Obj, seconds: f64) -> Obj;
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn event(app: Obj, mask: u64, until: Obj, mode: Obj, dequeue: bool) -> Option<Obj>;
+    @objc("sendEvent:") fn send_event(app: Obj, event: Obj);
+    @objc("updateWindows") fn update(app: Obj);
+
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn subclass(parent: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn add_method(cls: Obj, sel: u64, imp: std.ffi.CFn<fn(u64,u64,Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn register(cls: Obj) = "objc_registerClassPair"
+    @c_symbol("ka_menu_select") fn click() -> std.ffi.CFn<fn(u64,u64,Obj) -> ()>;
+}
+
+@c_fn("ka_menu_select")
+pub fn mark_item(_sender: u64, _cmd: u64, item: Obj) {
+    provide { Cocoa } { Cocoa.mark(item, 1) }
+}
+
+fn ns(value: str) -> Obj needs { Cocoa } {
+    provide { std.mem.Arena } {
+        let text = try { std.ffi.CStr.from_str(value)? } catch { _ => c"" }
+        Cocoa.string(Cocoa.strings(), text)
+    }
+}
+
+fn string(o: Obj) -> str needs { Cocoa } {
+    try { Cocoa.utf8(o).to_str()?.trim() } catch { _ => "" }
+}
+
+fn icon(path: str) -> Option<Obj> needs { Cocoa } {
+    let .Some(source) = Cocoa.source(Cocoa.sources(), Cocoa.file_url(Cocoa.urls(), ns(path))) else { return .None }
+    let color = Cocoa.filter(Cocoa.filters(), ns("CIColorMatrix"))
+    Cocoa.set(color, source, ns("inputImage"))
+    let black = Cocoa.vector(Cocoa.vectors(), 0.0, 0.0, 0.0, 0.0)
+    for key in ["inputRVector", "inputGVector", "inputBVector"] { Cocoa.set(color, black, ns(key)) }
+    Cocoa.set(color, Cocoa.vector(Cocoa.vectors(), 2.8, 0.0, 0.25, -0.04), ns("inputAVector"))
+    let image = Cocoa.autorelease(Cocoa.image(Cocoa.alloc(Cocoa.images()), Size { width: 192.0, height: 192.0 }))
+    let rep = Cocoa.representation(Cocoa.alloc(Cocoa.representations()), Cocoa.output(color))
+    Cocoa.add_rep(image, rep)
+    Cocoa.release(rep)
+    Cocoa.resize(image, Size { width: 20.0, height: 20.0 })
+    Cocoa.template_image(image, true)
+    .Some(image)
+}
