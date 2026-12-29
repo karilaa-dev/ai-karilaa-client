@@ -184,6 +184,10 @@ jobs:
 
           Download the Windows x64 installer, macOS Apple Silicon disk image, or Linux archive for your processor. Windows builds are signed and timestamped. The macOS app and disk image are signed and notarized. Verify your download against `SHA256SUMS`.
 
+          **Pairing fixes in v0.0.4.** Setup recovers the saved site and folder, accepts a trailing slash or a link to the Computers page, and explains why a connection failed. On macOS, the app reads the computer name locally and keeps the window responsive while connecting.
+
+          Already connected with v0.0.3? Your pairing stays valid. If setup is still open, quit the app and install this build manually. Copy the website address and a fresh `K2.` code from **Settings → Computers** on the same site. Keep legacy pairing off.
+
           **Upgrading from v0.0.2 requires one fresh pairing.** Use a new K2 code from the updated website. Keep the old device registered until you reconnect from the same installation and account to preserve existing chats. This client authenticates and encrypts commands and rejects altered or replayed messages. It requires a website that supports this protocol.
 
           In **Settings → Computers**, check installed versions and request client or Codex updates while the computer is idle.
