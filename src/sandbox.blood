@@ -29,6 +29,23 @@ fn project_scope(scope: std.json.Value, folder: str, win: bool) -> bool {
     } catch { _ => false }
 }
 
+// Codex probes for parent Git repositories without supplying a sandbox.
+// Apply the same native policy to metadata as to file contents. Otherwise
+// a lookup can disclose the existence, size and time of a private home file.
+fn linux_metadata(packet: std.json.Value, folder: str) -> Option<std.json.Value> {
+    try {
+        let id = packet.get("id")?.encode()
+        let path = packet.get("params")?.get("path")?.encode()
+        let root = "file://"
+        std.enc.push_percent(mut root, folder, .Path)
+        let read = "{\"access\":\"read\",\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"minimal\"}}}"
+        let write = "{\"access\":\"write\",\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"project_roots\"}}}"
+        let permissions = "{\"type\":\"managed\",\"network\":\"restricted\",\"file_system\":{\"type\":\"restricted\",\"entries\":[$read,$write]}}"
+        let sandbox = "{\"cwd\":\"$root\",\"workspaceRoots\":[\"$root\"],\"windowsSandboxLevel\":\"disabled\",\"useLegacyLandlock\":false,\"permissions\":$permissions}"
+        .Some(std.json.Value.parse("{\"id\":$id,\"method\":\"fs/getMetadata\",\"params\":{\"path\":$path,\"sandbox\":$sandbox}}")?)
+    } catch { _ => .None }
+}
+
 fn auto_packet(packet: std.json.Value, folder: str, win: bool, level: str) -> bool {
     let method = field_str(packet, "method")
     // Responses do not request a process or a filesystem action.
@@ -38,13 +55,15 @@ fn auto_packet(packet: std.json.Value, folder: str, win: bool, level: str) -> bo
     }
     match method {
         "initialize" | "initialized" | "environment/info" | "process/terminate" | "process/writeStdin" |
-        "process/resizePty" | "process/read" | "process/closeStdin" | "fs/getMetadata" => return true,
+        "process/resizePty" | "process/read" | "process/closeStdin" => return true,
+        "fs/getMetadata" => if platform() != "linux" { return true },
         "process/start" => (),
         _ => if !method.starts_with("fs/") { return false },
     }
     try {
         let sandbox = packet.get("params")?.get("sandbox")?
         if !project_scope(sandbox, folder, win) { return false }
+        if platform() == "linux" && try { sandbox.get("useLegacyLandlock")?.as_bool() ?? true } catch { _ => false } { return false }
         if win && ((level != "mxc" && level != "elevated") || field_str(sandbox, "windowsSandboxLevel") != level) { return false }
         let context = try { sandbox.get("policyContext")? } catch { _ => sandbox.clone() }
         if !project_scope(context, folder, win) { return false }
@@ -67,6 +86,20 @@ fn auto_packet(packet: std.json.Value, folder: str, win: bool, level: str) -> bo
         }
         read && write
     } catch { _ => false }
+}
+
+test "Linux Auto applies the managed profile to Git metadata probes" {
+    let packet = std.json.Value.parse("{\"id\":5,\"method\":\"fs/getMetadata\",\"params\":{\"path\":\"file:///home/mock/.git\"}}")?
+    if platform() == "linux" { assert !auto_packet(packet, "/home/mock/work", false, "") }
+    let folder = "/home/mock/My project #1"
+    let fixed = linux_metadata(packet, folder) ?? std.json.Value.Null
+    assert (fixed.get("id")?.as_u64() ?? 0) == 5
+    assert field_str(fixed.get("params")?, "path") == "file:///home/mock/.git"
+    if platform() == "linux" {
+        assert auto_packet(fixed, folder, false, "")
+        assert !auto_packet(fixed, "/home/mock", false, "")
+        assert !auto_packet(std.json.Value.parse(fixed.encode().replace("false", "true"))?, folder, false, "")
+    }
 }
 
 test "Auto requires the native restricted profile on the paired project" {

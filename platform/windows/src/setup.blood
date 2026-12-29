@@ -29,26 +29,49 @@ fn documents() -> str needs { Win, std.sys.Env } {
     at(std.sys.Env.var_non_empty("USERPROFILE") ?? "", "Documents")
 }
 
-fn check(w: u64, base: str, lang: str) -> bool needs { Win, std.sys.Process } {
-    if !invoke(core(base, "shell")) {
-        let _ = Win.alert(w, wide(tr(lang,
-            "Windows PowerShell is required. Enable it, then reopen AI KaRiLaA.",
-            "Нужен Windows PowerShell. Включите его и снова откройте AI KaRiLaA.",
-            "Потрібен Windows PowerShell. Увімкніть його й знову відкрийте AI KaRiLaA.")), wide("AI KaRiLaA"), 48)
-        return false
+// A paired PC with a healthy CLI can start directly in the tray. New or
+// broken installations keep this same Blood window open through every retry.
+fn prerequisites(mut d: Desktop, install: bool) -> bool
+    needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    stop_scan(mut d)
+    d.model.install_error = 0
+    let lang = d.model.lang.clone()
+    if install {
+        let result = dialog_task(mut d, core(d.base, "install-codex"), "", false,
+            tr(lang, "Installing Codex from OpenAI…", "Установка Codex от OpenAI…", "Встановлення Codex від OpenAI…"))
+        let .Exit(code) = result else { return false }
+        if code != 0 {
+            d.model.install_error = code
+            d.model.prerequisite = if code == 44 || code == 45 || code == 48 { .Blocked } else { .Codex }
+            redraw(mut d)
+            return true
+        }
     }
-    if invoke(core(base, "check")) { return true }
-    if Win.alert(w, wide(tr(lang,
-        "A working OpenAI Codex CLI with exec-server is required. Install or update it now using OpenAI’s official installer?",
-        "Нужен Codex CLI с поддержкой exec-server. Установить или обновить его официальным установщиком OpenAI?",
-        "Потрібен Codex CLI з підтримкою exec-server. Установити або оновити його офіційним інсталятором OpenAI?")),
-        wide("AI KaRiLaA"), 0x124) != 6 { return false }
-    if invoke(core(base, "install-codex")) && invoke(core(base, "check")) { return true }
-    let _ = Win.alert(w, wide(tr(lang,
-        "Codex is still unavailable. Check your connection or install the official Codex CLI manually, then reopen AI KaRiLaA.",
-        "Codex недоступен. Проверьте соединение или установите официальный Codex CLI вручную и снова откройте AI KaRiLaA.",
-        "Codex недоступний. Перевірте з’єднання або встановіть офіційний Codex CLI вручну й знову відкрийте AI KaRiLaA.")), wide("AI KaRiLaA"), 48)
-    false
+    d.model.prerequisite = .Checking
+    let shell = dialog_task(mut d, core(d.base, "shell"), "", false,
+        tr(lang, "Checking Windows PowerShell…", "Проверка Windows PowerShell…", "Перевірка Windows PowerShell…"))
+    if shell is .Cancel { return false }
+    if !(shell is .Exit(0)) {
+        d.model.prerequisite = .Blocked
+        d.model.install_error = 44
+        redraw(mut d)
+        return true
+    }
+    let cli = dialog_task(mut d, core(d.base, "check"), "", false,
+        tr(lang, "Checking Codex CLI…", "Проверка Codex CLI…", "Перевірка Codex CLI…"))
+    let .Exit(status) = cli else { return false }
+    if status == 0 {
+        d.model.prerequisite = .Ready
+    } else if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() || status != 43 {
+        d.model.prerequisite = .Blocked
+        d.model.install_error = if status == 43 { 45 } else { 48 }
+    } else {
+        d.model.prerequisite = .Codex
+        if install { d.model.install_error = 43 }
+    }
+    scan(mut d)
+    redraw(mut d)
+    true
 }
 
 fn pairing_error(lang: str, status: u8) -> str {
@@ -202,13 +225,27 @@ fn pair(mut d: Desktop) -> bool needs { ui.WindowHost, Win, std.sys.Process, std
 
 fn single_line(value: str) -> bool { !value.contains("\r") && !value.contains("\n") }
 
-fn setup(mut d: Desktop) -> bool needs { ui.WindowHost, Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
-    d.model.full = false
+fn setup(mut d: Desktop, paired: bool) -> bool needs { ui.WindowHost, Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if !paired { d.model.full = false }
+    d.model.wizard = true
+    d.model.resume = paired
+    d.model.prerequisite = .Checking
     if !open_panel(mut d, true) { return false }
     defer close_panel(mut d)
+    if !prerequisites(mut d, false) { return false }
     loop {
         let action = step_panel(mut d)
         if action == .Cancel { return false }
+        if d.model.prerequisite != .Off {
+            if action == .Connect && d.model.prerequisite == .Ready {
+                if paired { return true }
+                d.model.prerequisite = .Off
+                redraw(mut d)
+            } else if action == .Refresh || (action == .Codex && d.model.prerequisite == .Codex) {
+                if !prerequisites(mut d, action == .Codex) { return false }
+            }
+            continue
+        }
         if action == .Connect && pair(mut d) { return true }
     }
 }

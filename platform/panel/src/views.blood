@@ -3,24 +3,58 @@ namespace panel
 @derive(Copy)
 struct Palette {
     bg: ui.Color, card: ui.Color, line: ui.Color, ink: ui.Color, muted: ui.Color,
-    accent: ui.Color, warning: ui.Color, side: ui.Color, selected: ui.Color
+    accent: ui.Color, warning: ui.Color, side: ui.Color, selected: ui.Color,
+    input: ui.Color, caution: ui.Color, positive: ui.Color, danger: ui.Color, link: ui.Color
 }
 
 fn rgb(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
+// The web app uses the Kumo base, raised, line and semantic colors.
 fn palette(s: State) -> Palette {
     if s.dark {
         Palette {
-            bg: rgb(0x131313), card: rgb(0x232323), line: rgb(0x353535),
-            ink: rgb(0xf8f8f8), muted: rgb(0xb3b3b6), accent: rgb(0x439aff),
-            warning: rgb(0xffac43), side: rgb(0x202021), selected: rgb(0x4c4c4f)
+            bg: rgb(0x101010), card: rgb(0x191919), line: rgb(0x333333),
+            ink: rgb(0xf5f5f5), muted: rgb(0xa3a3a3), accent: rgb(0x045ede),
+            warning: rgb(0xff8904), side: rgb(0x060606), selected: rgb(0x262626),
+            input: rgb(0x171717), caution: rgb(0x2a1c0a), positive: rgb(0xa4f4cf),
+            danger: rgb(0xff6467), link: rgb(0x50a2ff)
         }
     } else {
         Palette {
-            bg: rgb(0xf5f5f7), card: rgb(0xffffff), line: rgb(0xdedee1),
-            ink: rgb(0x171719), muted: rgb(0x616167), accent: rgb(0x0065cd),
-            warning: rgb(0x944700), side: rgb(0xeaeaec), selected: rgb(0xd0d0d4)
+            bg: rgb(0xffffff), card: rgb(0xf8f8f8), line: rgb(0xe6e6e6),
+            ink: rgb(0x171717), muted: rgb(0x626262), accent: rgb(0x056dff),
+            warning: rgb(0xbd6500), side: rgb(0xf8f8f8), selected: rgb(0xffffff),
+            input: rgb(0xffffff), caution: rgb(0xfffaea), positive: rgb(0x006045),
+            danger: rgb(0xc10007), link: rgb(0x193cb8)
         }
+    }
+}
+
+// Keep Blood's focus and keyboard behavior with the website's button colors.
+fn button(s: State, mut v: ui.View<Msg>, key: str, label: str, spec: ui.kit.ButtonStyle, move msg: Msg) {
+    let p = palette(s)
+    let primary = spec.kind == .Primary
+    let secondary = spec.kind == .Secondary
+    let fill = if primary { p.accent } else if secondary { p.selected } else { ui.Color.clear() }
+    let fg = if primary { rgb(0xffffff) } else { p.ink }
+    let hover = if primary { rgb(0x1447e6) } else { ui.Color.over_srgb(p.card, p.ink, 0.07) }
+    let st = v.style(ui.Style {
+        bg: .Some(fill), color: .Some(fg), radius: 8.0, pad: ui.Insets.xy(12.0, 6.0),
+        border: .Some(p.line), border_w: if secondary { 1.0 } else { 0.0 },
+        hover_bg: if spec.disabled { .None } else { .Some(hover) },
+        pressed_bg: if spec.disabled { .None } else { .Some(ui.Color.over_srgb(hover, rgb(0x000000), 0.12)) },
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center),
+        opacity: if spec.disabled { 0.45 } else { 1.0 }, focus_for: v.scope_id().child(key),
+    })
+    if spec.disabled {
+        let _ = move msg
+        v.row(key, ui.Box { w: .Hug, h: .Fixed(34.0), style: st, align: .Center }) { mut v =>
+            v.describe(ui.DISABLED, "")
+            let caption = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(fg) })
+            v.text("caption", label, caption)
+        }
+    } else {
+        v.button_box(key, label, .Hug, .Fixed(34.0), st, move msg)
     }
 }
 
@@ -60,15 +94,23 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
             if !s.client_version.is_empty() { v.text("version", s.client_version, label) }
         }
         v.spacer("top", .Fill, .Fixed(12.0))
-        if !s.pairing {
-            navigation(s, mut v, 0, "gearshape.fill", 0x787984, tr(s.lang, "General", "Основные", "Основні"))
+        if s.wizard {
+            let first = s.prerequisite != .Off
+            step_label(s, mut v, "requirements", "1", tr(s.lang, "This PC", "Этот ПК", "Цей ПК"), first)
+            if !s.resume {
+                step_label(s, mut v, "connect", "2", tr(s.lang, "Connection", "Подключение", "Підключення"), !first)
+            }
+        } else {
+            if !s.pairing {
+                navigation(s, mut v, 0, "gearshape.fill", 0x787984, tr(s.lang, "General", "Основные", "Основні"))
+            }
+            navigation(s, mut v, 1, "link", if s.dark { 0x045ede } else { 0x056dff }, tr(s.lang, "Connection", "Подключение", "Підключення"))
+            navigation(s, mut v, 2, "square.and.arrow.down", 0x36a063, tr(s.lang, "Updates", "Обновления", "Оновлення"))
         }
-        navigation(s, mut v, 1, "link", 0x1478df, tr(s.lang, "Connection", "Подключение", "Підключення"))
-        navigation(s, mut v, 2, "square.and.arrow.down", 0x36a063, tr(s.lang, "Updates", "Обновления", "Оновлення"))
         v.spacer("flex", .Fill, .Fill)
         v.col("language", ui.Box { pad: ui.Insets.xy(6.0, 0.0), gap: 10.0 }) { mut v =>
             if s.busy {
-                let activity = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+                let activity = v.style(ui.Style { color: .Some(p.link), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
                 v.text("busy", tr(s.lang, "In use by a chat", "Выполняется запрос", "Виконується запит"), activity)
             }
             v.text("label", tr(s.lang, "Language", "Язык", "Мова"), label)
@@ -120,7 +162,7 @@ fn general(s: State, mut v: ui.View<Msg>) {
                 v.text("url", s.current_site, title)
                 v.text("folder", s.current_folder, note)
             }
-            ui.kit.button(mut v, "change", tr(s.lang, "Change…", "Изменить…", "Змінити…"), ui.kit.ButtonStyle {}, t, .Page(1))
+            button(s, mut v, "change", tr(s.lang, "Change…", "Изменить…", "Змінити…"), ui.kit.ButtonStyle {}, .Page(1))
         }
     }
     section(s, mut v, "permissions", tr(s.lang, "Access", "Доступ", "Доступ"))
@@ -153,8 +195,8 @@ fn update_row(s: State, mut v: ui.View<Msg>, name: str, version: str, available:
         }
         let label = if name == "Codex CLI" && version.is_empty() { tr(s.lang, "Install", "Установить", "Установити") }
             else { tr(s.lang, "Update", "Обновить", "Оновити") }
-        ui.kit.button(mut v, "install", label, ui.kit.ButtonStyle { kind: if available { .Primary } else { .Secondary },
-            disabled: !available || s.busy }, theme(s), move action)
+        button(s, mut v, "install", label, ui.kit.ButtonStyle { kind: if available { .Primary } else { .Secondary },
+            disabled: !available || s.busy }, move action)
     }
 }
 
@@ -176,7 +218,7 @@ fn updates(s: State, mut v: ui.View<Msg>) {
         } else { v.space() }
         let label = if s.checking { tr(s.lang, "Checking…", "Проверка…", "Перевірка…") }
             else { tr(s.lang, "Check for updates", "Проверить обновления", "Перевірити оновлення") }
-        ui.kit.button(mut v, "check", label, ui.kit.ButtonStyle { disabled: s.checking }, theme(s), .Refresh)
+        button(s, mut v, "check", label, ui.kit.ButtonStyle { disabled: s.checking }, .Refresh)
     }
 }
 
@@ -184,11 +226,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let p = palette(s)
     let background = v.style(ui.Style { bg: .Some(p.bg) })
     v.key(.Escape, ui.Mods {}, .Cancel)
-    if !s.progress.is_empty() {
+    if !s.progress.is_empty() && s.prerequisite == .Off {
         let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
         v.col("progress", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center, style: background }) { mut v =>
+            ui.kit.spinner(mut v, "spinner", 24.0, p.accent)
             v.text("message", s.progress, text)
-            ui.kit.button(mut v, "cancel", tr(s.lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, theme(s), .Cancel)
+            button(s, mut v, "cancel", tr(s.lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, .Cancel)
         }
         return
     }
@@ -197,7 +240,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         let separator = v.style(ui.Style { bg: .Some(p.line) })
         v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: separator })
         v.scroll("content", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(28.0) }) { mut v =>
-            if s.page == 2 { updates(s, mut v) }
+            if s.prerequisite != .Off { prerequisites(s, mut v) }
+            else if s.page == 2 { updates(s, mut v) }
             else if s.pairing || s.page == 1 { setup(s, mut v) }
             else { general(s, mut v) }
         }

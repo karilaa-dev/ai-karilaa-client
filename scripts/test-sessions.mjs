@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const windows = process.platform === "win32";
 const source = resolve(process.argv[2]);
@@ -115,6 +116,63 @@ async function connect(pinned = true) {
   return { ws, encode, reply, hello };
 }
 
+// Feed the real Linux exec-server through the encrypted Blood relay. Use
+// synthetic home files, never the runner's own home or Codex credentials.
+async function checkLinuxAuto(session, folder, send, reply) {
+  const rpc = packet => send({ action: "packet", id: session, packet });
+  const receive = async () => {
+    const message = await reply();
+    assert.equal(message.id, session);
+    assert.ok(message.packet, message.executorError);
+    return message.packet;
+  };
+  const privateFile = join(profile, "outside.txt");
+  writeFileSync(privateFile, "private");
+  mkdirSync(join(profile, ".codex"), { recursive: true });
+  writeFileSync(join(profile, ".codex", "private.txt"), "private");
+  symlinkSync(privateFile, join(folder, "outside-link"));
+  const url = path => pathToFileURL(path).href;
+  rpc({ method: "initialized" });
+  // App Server omits the sandbox on some metadata requests during Git discovery.
+  rpc({ id: 2, method: "fs/getMetadata", params: { path: url(privateFile) } });
+  assert.equal((await receive()).error?.code, -32004, "Outside metadata must be hidden");
+  rpc({ id: 3, method: "fs/getMetadata", params: { path: url(join(folder, "scope.txt")) } });
+  assert.equal((await receive()).result?.isFile, true);
+  const scope = { cwd: url(folder), workspaceRoots: [url(folder)] };
+  const permissions = { type: "managed", network: "restricted", file_system: { type: "restricted", entries: [
+    { access: "read", path: { type: "special", value: { kind: "minimal" } } },
+    { access: "write", path: { type: "special", value: { kind: "project_roots" } } },
+  ] } };
+  const probe = `
+    [[ -r scope.txt ]] || exit 1
+    [[ ! -r "$HOME/outside.txt" && ! -r "$HOME/.codex/private.txt" && ! -r outside-link ]] || exit 2
+    if echo changed > "$HOME/outside.txt" 2>/dev/null; then exit 3; fi
+    pid_ns=$(readlink /proc/self/ns/pid) && [[ -n "$pid_ns" && "$pid_ns" != "$HOST_PID_NS" ]] || exit 4
+    if (echo ping > /dev/tcp/127.0.0.1/${server.port}) 2>/dev/null; then exit 5; fi
+    printf done > proof.txt
+  `;
+  rpc({ id: 4, method: "process/start", params: {
+    processId: "auto", argv: ["/bin/bash", "--noprofile", "--norc", "-c", probe], cwd: scope.cwd, tty: false,
+    env: { HOME: profile, PATH: "/usr/bin:/bin", HOST_PID_NS: readlinkSync("/proc/self/ns/pid") },
+    sandbox: { ...scope, policyContext: scope, permissions, windowsSandboxLevel: "disabled", useLegacyLandlock: false },
+  } });
+  let started = false, exited = false;
+  for (;;) {
+    const packet = await receive();
+    assert.equal(packet.error, undefined);
+    if (packet.id === 4) started = packet.result?.sandboxType === "linuxSeccomp";
+    if (packet.method === "process/exited") {
+      assert.equal(packet.params.exitCode, 0, "Linux Auto isolation check failed");
+      exited = true;
+    }
+    if (packet.method === "process/closed") break;
+  }
+  assert(started && exited);
+  assert.equal(readFileSync(join(folder, "proof.txt"), "utf8"), "done");
+  assert.equal(readFileSync(privateFile, "utf8"), "private");
+  console.log("Linux Auto verified project writes, private files, metadata, PID and network isolation.");
+}
+
 async function check() {
   const select = { action: "prepare", mode: "auto", folder: project, id: randomUUID(), session: randomUUID() };
   const tamper = await connect();
@@ -169,6 +227,7 @@ async function check() {
   const answer = await reply();
   assert.equal(answer.id, second);
   assert("result" in answer.packet);
+  if (process.platform === "linux") await checkLinuxAuto(second, folder, send, reply);
   send({ action: "close", id: randomUUID(), session: second });
   send(key);
   assert.equal((await reply()).ok, true);

@@ -60,3 +60,55 @@ test "settings and setup render at minimum size in all languages" {
         }
     }
 }
+
+test "Windows setup only continues after both prerequisites pass" {
+    let s = State { wizard: true, pairing: true, prerequisite: .Checking }
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Page(1), ui.Cmds.new<Msg>())
+    assert s.action == .None && s.page == 0
+    s.prerequisite = .Blocked
+    s.install_error = 44
+    let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    let _ = on(mut s, .Refresh, ui.Cmds.new<Msg>())
+    assert s.action == .Refresh
+    s.action = .None
+    s.prerequisite = .Codex
+    s.codex_version = "0.1.0"
+    s.install_error = 0
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+    assert s.action == .Codex
+    s.action = .None
+    s.progress = "Installing"
+    let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    let _ = on(mut s, .Cancel, ui.Cmds.new<Msg>())
+    assert s.action == .Cancel
+    s.action = .None
+    s.progress = ""
+    s.prerequisite = .Ready
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    assert s.action == .Connect
+}
+
+test "Windows prerequisites render and the default action follows the verified state" {
+    for lang in ["en", "ru", "uk"] {
+        for stage in [Prerequisite.Checking, Prerequisite.Codex, Prerequisite.Blocked, Prerequisite.Ready] {
+            let s = State { wizard: true, pairing: true, prerequisite: stage, lang: lang.clone(),
+                dark: lang != "ru", install_error: if stage == .Blocked { 44 } else { 0 } }
+            let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
+            let host = ui.Window.headless(theme(s))
+            let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+            let content = ui.key("window").child("content")
+            assert w.slab.v.decl.find(content.child("requirements")).is_some()
+            assert !w.slab.v.decl.find(content.child("connection")).is_some()
+            w.input_with(mut s, ui.Input.Key { key: .Enter }, draw, on)
+            if stage == .Codex { assert s.action == .Codex }
+            else if stage == .Ready { assert s.action == .Connect }
+            else { assert s.action == .None }
+        }
+        for code in 43u8..49u8 { assert install_message(lang, code) != install_message(lang, 1) }
+    }
+}

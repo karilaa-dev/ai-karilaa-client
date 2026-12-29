@@ -9,15 +9,15 @@ fn connection_field(s: State, mut v: ui.View<Msg>, key: str, label: str, value: 
         v.text("label", label, caption)
         v.row("input", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             let control = v.style(ui.Style {
-                pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(p.bg), color: .Some(p.ink),
+                pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(p.input), color: .Some(p.ink),
                 border_w: 1.0, border: .Some(p.line), focus_for: v.scope_id().child("edit"),
             })
             v.field("edit", label, value, ui.FieldSpec { style: control }) { move changed =>
                 if folder { Msg.Folder(move changed) } else { Msg.Website(move changed) }
             }
             if folder {
-                ui.kit.button(mut v, "browse", tr(s.lang, "Choose…", "Выбрать…", "Вибрати…"),
-                    ui.kit.ButtonStyle { radius: 7.0 }, theme(s), .Browse)
+                button(s, mut v, "browse", tr(s.lang, "Choose…", "Выбрать…", "Вибрати…"),
+                    ui.kit.ButtonStyle { radius: 7.0 }, .Browse)
             }
         }
     }
@@ -42,7 +42,7 @@ fn setup(s: State, mut v: ui.View<Msg>) {
         }
     }
     let caution = v.style(ui.Style {
-        bg: .Some(p.warning.with_alpha(0.09)), pad: ui.Insets.xy(14.0, 11.0), radius: 10.0,
+        bg: .Some(p.caution), pad: ui.Insets.xy(14.0, 11.0), radius: 10.0,
     })
     v.col("notice", ui.Box { gap: 3.0, style: caution }) { mut v =>
         v.text("owner", tr(lang, "While the app is running, the site and potentially its owner",
@@ -74,8 +74,8 @@ fn setup(s: State, mut v: ui.View<Msg>) {
                 tr(lang, "Code pasted", "Код вставлен", "Код вставлено")
             }
             v.text_box("hint", message, .Fill, .Hug, if s.failed_paste { warn } else { note })
-            ui.kit.button(mut v, "paste", tr(lang, "Paste code", "Вставить код", "Вставити код"),
-                ui.kit.ButtonStyle { radius: 7.0 }, theme(s), .Paste)
+            button(s, mut v, "paste", tr(lang, "Paste code", "Вставить код", "Вставити код"),
+                ui.kit.ButtonStyle { radius: 7.0 }, .Paste)
         }
     } else if s.busy {
         v.text("busy", tr(lang, "Wait for active chats to finish before reconnecting.",
@@ -88,12 +88,12 @@ fn setup(s: State, mut v: ui.View<Msg>) {
     v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
         let swap = if s.manual { tr(lang, "Use browser", "Через браузер", "Через браузер") }
             else { tr(lang, "Use a code", "Ввести код", "Ввести код") }
-        ui.kit.button(mut v, "alternate", swap, ui.kit.ButtonStyle { kind: .Ghost }, theme(s), .Manual)
+        button(s, mut v, "alternate", swap, ui.kit.ButtonStyle { kind: .Ghost }, .Manual)
         v.space()
-        ui.kit.button(mut v, "cancel", tr(lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, theme(s), .Cancel)
+        button(s, mut v, "cancel", tr(lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, .Cancel)
         let label = if s.manual { tr(lang, "Connect", "Подключить", "Підключити") }
             else { tr(lang, "Open website", "Открыть сайт", "Відкрити сайт") }
         let disabled = s.busy || s.site.trim().is_empty() || s.folder.trim().is_empty() || s.manual && s.code.is_empty()
-        ui.kit.button(mut v, "connect", label, ui.kit.ButtonStyle { kind: .Primary, radius: 7.0, disabled }, theme(s), .Connect)
+        button(s, mut v, "connect", label, ui.kit.ButtonStyle { kind: .Primary, radius: 7.0, disabled }, .Connect)
     }
 }

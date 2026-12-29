@@ -32,7 +32,14 @@ enum Msg {
     Page(u8)
 }
 
+@derive(Copy, Eq)
+pub enum Prerequisite { Off, Checking, Blocked, Codex, Ready }
+
 pub struct State {
+    pub prerequisite: Prerequisite = .Off
+    pub install_error: u8 = 0
+    pub wizard: bool = false
+    pub resume: bool = false
     pub lang: str = "en"
     pub site: str = ""
     pub folder: str = ""
@@ -81,6 +88,18 @@ pub fn details(mut s: State, raw: str) {
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.action != .None { return move cmds }
     if !s.progress.is_empty() && !(msg is .Cancel) { return move cmds }
+    // During Windows setup the connection form is unavailable until both
+    // native checks succeed. Only an explicit installation request can run it.
+    if s.prerequisite != .Off {
+        match msg {
+            .Connect => if s.prerequisite != .Ready { return move cmds }
+            .Codex => if s.prerequisite != .Codex { return move cmds }
+            .Refresh => if s.prerequisite == .Checking { return move cmds }
+            .Cancel => ()
+            .Language(_) => ()
+            _ => return move cmds
+        }
+    }
     match move msg {
         .Page(p) => { s.page = p; s.code = ""; s.failed_paste = false; s.request_full = false }
         .Language(ix) => {
@@ -110,7 +129,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Browse => s.action = .Browse
         .Refresh => if !s.checking { s.action = .Refresh }
         .Connect => if !s.busy && (!s.manual || !s.code.is_empty()) { s.action = .Connect }
-        .Codex => if !s.busy && (s.codex_update || s.codex_version.is_empty()) { s.action = .Codex }
+        .Codex => if !s.busy && (s.prerequisite == .Codex || s.codex_update || s.codex_version.is_empty()) { s.action = .Codex }
         .Update => if !s.busy && s.available { s.action = .Update }
     }
     move cmds

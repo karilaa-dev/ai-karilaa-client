@@ -19,13 +19,13 @@ This protects an established connection against traffic changes at a relay. A re
 3. Check the website and choose the default folder. Open the website from setup and approve the request in your signed-in browser. On Linux, press Enter at the pairing prompt to use your browser. The app finishes automatically. You can rename the computer in **Settings → Computers**.
 4. Open the **Cloud** menu in a new chat and select your computer. **Default** creates a folder for that chat under your chosen directory. You can also enter an existing absolute folder path on the computer.
 
-**Auto** uses the native Codex sandbox to restrict writes to the selected project and limit networking. **Full access** allows commands to use the network and modify any files your account can change. Both modes run without per-command approval. Full access is off until you enable it locally. To use it for a new chat, click **Auto** beside the attachment button, choose **Full access** and read the warning. The website waits five seconds on first confirmation in a browser. Later chats still require an explicit choice. Clearing browser storage resets the timer.
+**Auto** uses the native Codex sandbox to restrict writes to the selected project and limit networking. **Full access** allows commands to use the network and modify any files your account can change. Both modes run without per-command approval. Full access is off until you enable it locally. To use it for a new chat, click **Auto** beside the attachment button, choose **Full access** and read the warning. For a Windows or Mac computer, the website waits five seconds the first time you confirm in this browser. Linux has no countdown. Each new Full access chat still requires confirmation.
 
 At startup the client checks the installed CLI. It checks the previously selected executable, PATH and common installation locations. To specify another executable, set `AI_KARILAA_CODEX` to an absolute path in the launching environment. Windows requires a native executable. The worker honors an explicit `CODEX_HOME`. Keep Codex up to date. The execution protocol can change between versions.
 
 ### Windows 11 x64
 
-Run `ai-karilaa-windows-x64-setup.exe` as your regular user. Start **AI KaRiLaA** after installation. Windows PowerShell is required. The default folder is **Documents\AI KaRiLaA**. Setup tests the Codex sandbox. If the first check fails, it asks before using the alternative Windows sandbox, which may need administrator approval. Setup stops if neither works.
+Run `ai-karilaa-windows-x64-setup.exe` as your regular user. The app opens automatically after installation. On **This PC**, check Windows PowerShell and choose **Install Codex** or **Update Codex** if prompted. The app uses OpenAI’s installer for your Windows account. When both tools show **Ready**, choose **Continue** to connect to your website. The default folder is **Documents\AI KaRiLaA**. Setup tests the Codex sandbox. If the first check fails, it asks before using the alternative Windows sandbox, which may need administrator approval. Setup stops if neither works.
 
 ### macOS 15 or later on Apple Silicon
 
@@ -34,6 +34,8 @@ Open `ai-karilaa-macos-arm64.dmg`, drag **AI KaRiLaA** to Applications and launc
 On both desktop platforms, **Auto start** controls launch at login. **Enable full access mode** controls whether the website can start Full access chats. Changing this setting disconnects active commands. A dot on the icon indicates an active chat session or file transfer. **Close** disconnects the computer and stops its worker. Use **Settings → Computers** on the website to revoke the pairing. Relaunch the app after revocation to pair again.
 
 ### Linux x86-64 and ARM64
+
+Auto runs commands in the Codex sandbox with a separate process list and restricted networking. It can show empty, read-only directories such as `.aws` and `.codex`. These entries alone do not mean your credentials are visible. Keep secrets out of the project folder because the client can read project files. Use `ai-karilaa access` to change the local Full access setting. Read the warning before confirming.
 
 Use a regular user with a running systemd user manager. Run the following command in an interactive terminal. It detects x86-64 or ARM64, fetches the latest stable release and checks the archive against the release checksums.
 

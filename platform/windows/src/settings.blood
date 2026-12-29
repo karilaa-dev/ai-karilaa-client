@@ -69,7 +69,8 @@ fn scan(mut d: Desktop) needs { std.sys.Process } {
     if d.scan.is_some() { return }
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
-    let child = try { std.sys.spawn_io(core(d.base, "settings"), options)? } catch { _ => return }
+    let mode = if d.model.wizard { "settings-local" } else { "settings" }
+    let child = try { std.sys.spawn_io(core(d.base, mode), options)? } catch { _ => return }
     child.close_stdin()
     if std.mem.replace(mut d.scan, .Some(move child)) is .Some(old) { old.abort() }
     d.model.checking = true
@@ -106,6 +107,10 @@ fn close_panel(mut d: Desktop) needs { ui.WindowHost, std.sys.Process } {
     d.model.request_full = false
     d.model.progress = ""
     d.model.pairing = false
+    d.model.wizard = false
+    d.model.resume = false
+    d.model.prerequisite = .Off
+    d.model.install_error = 0
 }
 
 fn open_panel(mut d: Desktop, pairing: bool) -> bool needs { Win, ui.WindowHost, std.sys.Process, std.sys.Env } {
@@ -147,7 +152,7 @@ fn step_panel(mut d: Desktop) -> panel.Action needs { ui.WindowHost, std.sys.Pro
             redraw(mut d)
         }
     }
-    if action == .Refresh { scan(mut d) }
+    if action == .Refresh && !d.model.wizard { scan(mut d) }
     action
 }
 

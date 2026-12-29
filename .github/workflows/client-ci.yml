@@ -60,7 +60,7 @@ jobs:
         run: ./scripts/package-windows.ps1
       - name: Verify installation, setup and uninstall
         if: runner.os == 'Windows'
-        run: ./scripts/test-windows.ps1 -Installer "dist/${{ matrix.package }}"
+        run: ./scripts/test-windows.ps1 -Installer "dist/${{ matrix.package }}" -TestCodexInstall
       - name: Build the macOS client
         if: runner.os == 'macOS'
         run: |

@@ -110,7 +110,9 @@ pub fn main() -> u8 {
             return 1
         }
         if args.len() == 1 && args[0] == "install-codex" {
-            if !install_codex(home) || !save_private(home, "codex.path", standalone_path()) { return 43 }
+            let status = install_codex(home)
+            if status != 0 { return status }
+            if !save_private(home, "codex.path", standalone_path()) { return 48 }
             return 0
         }
         if args.len() == 1 && args[0] == "codex-version" {

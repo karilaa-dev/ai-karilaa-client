@@ -5,14 +5,29 @@ pub struct Window {
     scene: ui.Scene<Msg>
     events: buf<ui.engine.HostEvent>
     dark: bool
+    title: str
+}
+
+fn window_title(s: State) -> str {
+    if !s.pairing { return tr(s.lang, "AI KaRiLaA Settings", "Настройки AI KaRiLaA", "Параметри AI KaRiLaA") }
+    if s.prerequisite == .Off { return tr(s.lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA") }
+    if s.prerequisite == .Ready { return tr(s.lang, "Ready · AI KaRiLaA", "Готово · AI KaRiLaA", "Готово · AI KaRiLaA") }
+    if s.install_error != 0 {
+        let label = tr(s.lang, "Check setup · AI KaRiLaA", "Проверьте настройку · AI KaRiLaA", "Перевірте налаштування · AI KaRiLaA")
+        return "$label (${s.install_error})"
+    }
+    if s.prerequisite == .Codex {
+        if !s.progress.is_empty() { return tr(s.lang, "Installing Codex · AI KaRiLaA", "Установка Codex · AI KaRiLaA", "Встановлення Codex · AI KaRiLaA") }
+        return tr(s.lang, "Install Codex · AI KaRiLaA", "Установить Codex · AI KaRiLaA", "Встановити Codex · AI KaRiLaA")
+    }
+    tr(s.lang, "Set up AI KaRiLaA", "Настройка AI KaRiLaA", "Налаштування AI KaRiLaA")
 }
 
 pub fn open(mut s: State) -> Window needs { ui.WindowHost } {
     if s.pairing { s.page = 1 }
     s.current_site = s.site.clone()
     s.current_folder = s.folder.clone()
-    let title = if s.pairing { tr(s.lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA") }
-        else { tr(s.lang, "AI KaRiLaA Settings", "Настройки AI KaRiLaA", "Параметри AI KaRiLaA") }
+    let title = window_title(s)
     let host = ui.Window.open(844.0, 576.0, title, theme(s), .Standard { min_w_pt: 792.0, min_h_pt: 480.0 })
     let _ = host.set_dock_icon_visible(false)
     Window {
@@ -20,6 +35,7 @@ pub fn open(mut s: State) -> Window needs { ui.WindowHost } {
         scene: ui.Scene.open<Msg>(128, 844.0, 576.0),
         events: std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }),
         dark: s.dark,
+        title,
     }
 }
 
@@ -38,6 +54,11 @@ pub fn Window.step(mut w: Window, mut s: State) -> Action needs { ui.WindowHost 
         w.host.poll_inputs_with(32u64, mut events, mut w.scene, mut s, ui.OutlineText {}, draw, on)
     }
     if !alive { return .Cancel }
+    let title = window_title(s)
+    if w.title != title {
+        let _ = w.host.set_title(title)
+        w.title = move title
+    }
     if w.dark != s.dark {
         w.dark = s.dark
         let _ = w.host.set_theme(theme(s))

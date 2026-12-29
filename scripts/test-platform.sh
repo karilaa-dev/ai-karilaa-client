@@ -160,10 +160,18 @@ if command -v systemd-analyze >/dev/null; then
 fi
 flags="$HOME/.local/lib/ai-karilaa/access.env"
 [[ -f "$flags" && ! -s "$flags" ]]
+# Keep the warning and require an explicit opt-in, without a timer.
+printf '#!/bin/bash\nexit 1\n' > "$testdir/bin/sleep"
+chmod +x "$testdir/bin/sleep"
+calls=$(wc -l < "$HOME/calls")
+warning=$(printf '\n' | ai-karilaa access)
+[[ $warning == *"Full access lets the website"* && $warning == *"Enable Full access"* ]]
+[[ ! -s "$flags" && $(wc -l < "$HOME/calls") == "$calls" ]]
 printf 'y\n' | AI_KARILAA_LANGUAGE=uk ai-karilaa access >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=--enable-full-access' "$flags"
 printf 'y\n' | AI_KARILAA_LANGUAGE=ru ai-karilaa access >/dev/null
 grep -Fxq 'AI_KARILAA_OPTIONS=' "$flags"
+rm "$testdir/bin/sleep"
 
 target=$HOME/.local/lib/ai-karilaa
 updater=$target/update.sh

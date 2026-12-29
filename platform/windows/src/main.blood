@@ -172,11 +172,14 @@ pub fn main() -> u8 {
         if window == 0 { return 1 }
         defer { let _ = Win.destroy(window) }
         let _ = Win.proc(window, -4, Win.callback().raw())
-        if !check(window, base, lang) { return 0 }
+        try { std.sys.Fs.make_dir_all(state)? } catch { _ => return 1 }
         let model = read_prefs(state, lang)
         let desktop = Desktop { owner: window, exe, base, state, model }
         defer dispose(move desktop)
-        if !invoke(core(desktop.base, "status")) && !setup(mut desktop) { return 0 }
+        let paired = invoke(core(desktop.base, "status"))
+        if !paired || !invoke(core(desktop.base, "check")) {
+            if !setup(mut desktop, paired) { return 0 }
+        }
         run(mut desktop)
     }
 }

@@ -1,0 +1,113 @@
+namespace panel
+
+fn step_label(s: State, mut v: ui.View<Msg>, key: str, number: str, label: str, active: bool) {
+    let p = palette(s)
+    let row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(10.0, 8.0),
+        bg: .Some(if active { p.selected } else { ui.Color.clear() }) })
+    let badge = v.style(ui.Style { corners: .Circle, bg: .Some(if active { p.accent } else { p.card }) })
+    let digit = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(if active { rgb(0xffffff) } else { p.muted }) })
+    let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if active { p.ink } else { p.muted }) })
+    v.row(key, ui.Box { style: row, align: .Center, gap: 10.0 }) { mut v =>
+        v.row("badge", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: badge }) { mut v =>
+            v.text("number", number, digit)
+        }
+        v.text("label", label, title)
+    }
+}
+
+pub fn install_message(lang: str, code: u8) -> str {
+    match code {
+        43 => tr(lang, "Codex couldn’t start after installation. Check again or retry the install.",
+            "После установки Codex не запустился. Повторите проверку или установку.",
+            "Після встановлення Codex не запустився. Повторіть перевірку або встановлення."),
+        44 => tr(lang, "Enable Windows PowerShell, then check again.",
+            "Включите Windows PowerShell и повторите проверку.",
+            "Увімкніть Windows PowerShell і повторіть перевірку."),
+        45 => tr(lang, "The custom Codex CLI is unavailable. Update it or clear AI_KARILAA_CODEX and reopen the app.",
+            "Указанная версия Codex CLI недоступна. Обновите её или удалите AI_KARILAA_CODEX и перезапустите приложение.",
+            "Вказана версія Codex CLI недоступна. Оновіть її або видаліть AI_KARILAA_CODEX і перезапустіть застосунок."),
+        46 => tr(lang, "Couldn’t download the OpenAI installer. Check your connection and try again.",
+            "Не удалось загрузить установщик OpenAI. Проверьте подключение и повторите попытку.",
+            "Не вдалося завантажити інсталятор OpenAI. Перевірте з’єднання й повторіть спробу."),
+        47 => tr(lang, "The OpenAI installer failed. Check internet access and write permissions in your Windows profile.",
+            "Установка Codex не удалась. Проверьте доступ к интернету и права на запись в профиле Windows.",
+            "Не вдалося встановити Codex. Перевірте доступ до інтернету й права на запис у профілі Windows."),
+        48 => tr(lang, "Couldn’t save the Codex location. Check write permissions in your Windows profile.",
+            "Не удалось сохранить путь к Codex. Проверьте права на запись в профиле Windows.",
+            "Не вдалося зберегти шлях до Codex. Перевірте права на запис у профілі Windows."),
+        _ => tr(lang, "Couldn’t start setup. Check your installation and try again.",
+            "Не удалось запустить настройку. Проверьте установку и повторите попытку.",
+            "Не вдалося почати налаштування. Перевірте встановлення й повторіть спробу."),
+    }
+}
+
+fn required_app(s: State, mut v: ui.View<Msg>, name: str, description: str, ready: bool, pending: bool) {
+    let p = palette(s)
+    let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(p.ink) })
+    let note = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+    let status = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if ready { p.positive } else { p.warning }) })
+    v.row(name, ui.Box { pad: ui.Insets.all(16.0), gap: 10.0, align: .Center }) { mut v =>
+        v.col("app", ui.Box { gap: 5.0 }) { mut v =>
+            v.text("name", name, title)
+            v.text_box("info", description, .Fill, .Hug, note)
+        }
+        if pending {
+            ui.kit.spinner(mut v, "busy", 18.0, p.accent)
+        } else {
+            let label = if ready { tr(s.lang, "Ready", "Готово", "Готово") } else { tr(s.lang, "Required", "Требуется", "Потрібно") }
+            v.text("status", label, status)
+        }
+    }
+}
+
+fn prerequisites(s: State, mut v: ui.View<Msg>) {
+    let lang = s.lang
+    let p = palette(s)
+    let ready = s.prerequisite == .Ready
+    let running = !s.progress.is_empty() || s.prerequisite == .Checking
+    let shell_ok = s.prerequisite != .Checking && s.install_error != 44
+    let note = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+    let message = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM),
+        color: .Some(if s.install_error != 0 { p.danger } else { p.ink }) })
+    let card = settings_card(s, mut v)
+    heading(s, mut v, tr(lang, "Set up AI KaRiLaA", "Настройка AI KaRiLaA", "Налаштування AI KaRiLaA"))
+    v.text_box("intro", tr(lang, "AI KaRiLaA uses two tools to run commands on this PC.",
+        "Для выполнения команд на этом ПК нужны две программы.",
+        "Для виконання команд на цьому ПК потрібні дві програми."), .Fill, .Hug, note)
+    v.col("requirements", ui.Box { style: card }) { mut v =>
+        required_app(s, mut v, "Windows PowerShell", tr(lang, "Runs Windows commands.", "Выполняет команды Windows.", "Виконує команди Windows."), shell_ok, s.prerequisite == .Checking)
+        line(s, mut v, "divider")
+        let detail = if s.codex_version.is_empty() { tr(lang, "Limits changes to the project in Auto mode.",
+            "В режиме «Авто» ограничивает изменения папкой проекта.",
+            "У режимі «Авто» обмежує зміни папкою проєкту.") } else { s.codex_version.clone() }
+        required_app(s, mut v, "OpenAI Codex CLI", detail, ready, running)
+    }
+    if running {
+        v.text_box("progress", s.progress, .Fill, .Hug, message)
+    } else if s.install_error != 0 {
+        v.text_box("reason", install_message(lang, s.install_error), .Fill, .Hug, message)
+    }
+    if s.prerequisite == .Codex && !running {
+        v.text_box("permission", tr(lang, "The official OpenAI installer will install Codex for your Windows account and update PATH. No OpenAI sign-in is needed.",
+            "Установщик OpenAI установит Codex для вашей учётной записи Windows и обновит PATH. Вход в OpenAI не нужен.",
+            "Інсталятор OpenAI встановить Codex для вашого облікового запису Windows і оновить PATH. Вхід в OpenAI не потрібен."), .Fill, .Hug, note)
+    }
+    v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        button(s, mut v, "cancel", tr(lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle { kind: .Ghost }, .Cancel)
+        v.space()
+        if ready {
+            v.key(.Enter, ui.Mods {}, .Connect)
+            button(s, mut v, "continue", tr(lang, "Continue", "Продолжить", "Продовжити"), ui.kit.ButtonStyle { kind: .Primary }, .Connect)
+        } else if !running {
+            button(s, mut v, "retry", tr(lang, "Check again", "Проверить снова", "Перевірити ще раз"),
+                ui.kit.ButtonStyle { kind: if s.prerequisite == .Blocked { .Primary } else { .Secondary } }, .Refresh)
+            if s.prerequisite == .Codex {
+                v.key(.Enter, ui.Mods {}, .Codex)
+                let label = if s.install_error != 0 { tr(lang, "Try again", "Повторить", "Повторити") }
+                    else if s.codex_version.is_empty() { tr(lang, "Install Codex", "Установить Codex", "Встановити Codex") }
+                    else { tr(lang, "Update Codex", "Обновить Codex", "Оновити Codex") }
+                button(s, mut v, "install", label, ui.kit.ButtonStyle { kind: .Primary }, .Codex)
+            }
+        }
+    }
+}

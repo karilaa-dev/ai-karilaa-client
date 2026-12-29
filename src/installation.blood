@@ -2,13 +2,13 @@ namespace karilaa
 
 // GUI launches and systemd often omit Homebrew or the user's npm prefix.
 // Never resolve a command relative to the project that the website supplied.
-fn installed_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+fn codex_paths(home: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let paths: Vec<str> = []
     if std.sys.Env.var_non_empty("AI_KARILAA_CODEX") is .Some(path) {
-        if !absolute(path, windows()) { return .None }
-        return std.sys.which(path, .BinaryOnly)
+        paths.push(path.clone())
+        return paths
     }
     let user = std.sys.Env.var_non_empty(if windows() { "USERPROFILE" } else { "HOME" }) ?? ""
-    let paths: Vec<str> = []
     let remembered = try { std.sys.Fs.read_text(join(home, "codex.path"))?.trim() } catch { _ => "" }
     if !remembered.is_empty() { paths.push(remembered) }
     if std.sys.which("codex", .BinaryOnly) is .Some(found) { paths.push(found) }
@@ -42,7 +42,11 @@ fn installed_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
             if !user.is_empty() { paths.push(join(user, "Applications/Codex.app/Contents/Resources/codex")) }
         }
     }
-    for candidate in paths {
+    paths
+}
+
+fn installed_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for candidate in codex_paths(home) {
         if absolute(candidate, windows()) {
             if std.sys.which(candidate, .BinaryOnly) is .Some(path) { return .Some(move path) }
         }
@@ -89,43 +93,85 @@ fn compatible(home: str, exe: str) -> bool needs { std.sys.Env, std.sys.Process 
 
 fn check_codex(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if !check_shell() { return .None }
-    let exe = installed_codex(home) ?? ""
-    if compatible(home, exe) { return .Some(move exe) }
-    if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return .None }
-    let fresh = standalone_path()
-    if fresh != exe && compatible(home, fresh) { return .Some(move fresh) }
+    // An old remembered binary should not hide a compatible installation.
+    let seen = Set.new<str>()
+    for candidate in codex_paths(home) {
+        if !absolute(candidate, windows()) || !seen.insert(candidate.clone()) { continue }
+        let .Some(exe) = std.sys.which(candidate, .BinaryOnly) else { continue }
+        if compatible(home, exe) { return .Some(move exe) }
+    }
     .None
 }
 
-// Called only by a local setup action after the user accepts the prompt.
-// Run the upstream installer as the signed-in user without a terminal.
-fn install_codex(home: str) -> bool needs { std.sys.Process, std.sys.Env } {
-    if !check_shell() || std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return false }
+fn installer_env(win: bool) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["CODEX_NON_INTERACTIVE=1"]
+    // OpenAI's install.ps1 checks OS before downloading anything. cmd.env
+    // replaces the entire environment, including this Windows variable.
+    if win { env.push("OS=Windows_NT") }
+    for key in ["HOME", "PATH", "LANG", "SHELL", "TMP", "TEMP", "TMPDIR", "USER", "LOGNAME",
+        "SystemDrive", "SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+        "ProgramFiles", "ProgramData", "PUBLIC", "USERNAME", "HOMEDRIVE", "HOMEPATH", "WINDIR", "CODEX_HOME",
+        "PSModulePath", "PROCESSOR_ARCHITECTURE", "ProgramFiles(x86)", "ProgramW6432"] {
+        if std.sys.Env.var_non_empty(key) is .Some(v) { env.push("$key=$v") }
+    }
+    env
+}
+
+// Use the official installer in the user's session. Return only status
+// codes to the setup UI, never raw installer output or private paths.
+fn install_codex(home: str) -> u8 needs { std.sys.Process, std.sys.Env } {
+    if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return 45 }
+    if !check_shell() { return 44 }
     try {
         let cmd = std.sys.command(if windows() { powershell() } else { "/bin/sh" })
         if windows() {
+            let dollar = "$"
             cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                "Invoke-RestMethod -ErrorAction Stop -Uri https://chatgpt.com/codex/install.ps1 | Invoke-Expression"]
+                "try { ${dollar}installer = Invoke-RestMethod -UseBasicParsing -ErrorAction Stop -TimeoutSec 30 -Uri https://chatgpt.com/codex/install.ps1 } catch { exit 46 }; Invoke-Expression -ErrorAction Stop -Command ${dollar}installer"]
         } else {
             let fetch = std.sys.command("/usr/bin/curl")
             fetch.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
                 "--max-time", "30", "https://chatgpt.com/codex/install.sh"]
-            let script = std.sys.Process.run(fetch)?.stdout
-            if !script.starts_with("#!") { return false }
+            let script = try { std.sys.Process.run(fetch)?.stdout } catch { _ => return 46 }
+            if !script.starts_with("#!") { return 46 }
             cmd.args = ["-c", script]
         }
-        let env: Vec<str> = ["CODEX_NON_INTERACTIVE=1"]
-        for key in ["HOME", "PATH", "LANG", "SHELL", "TMP", "TEMP", "TMPDIR", "USER", "LOGNAME",
-            "SystemDrive", "SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
-            "ProgramFiles", "ProgramData", "PUBLIC", "USERNAME", "HOMEDRIVE", "HOMEPATH", "WINDIR", "CODEX_HOME"] {
-            if std.sys.Env.var_non_empty(key) is .Some(v) { env.push("$key=$v") }
-        }
-        cmd.env = .Some(move env)
+        cmd.env = .Some(installer_env(windows()))
         cmd.cwd = home.clone()
-        cmd.timeout_ns = 300000000000
-        let _ = std.sys.Process.run(cmd)?
-        compatible(home, standalone_path())
-    } catch { _ => false }
+        cmd.timeout_ns = 600000000000
+        let status = std.sys.Process.run_status(cmd)?.status
+        let code = match status { .Code { code } => code, _ => 47 }
+        if code == 46 && windows() { return 46 }
+        if code != 0 { return 47 }
+        // PATH changes do not reach the running tray. Verify the official
+        // executable directly before main remembers its absolute path.
+        if !compatible(home, standalone_path()) { return 43 }
+        0
+    } catch { _ => 47 }
+}
+
+test "Windows setup supplies installer prerequisites and drops installer overrides" {
+    let fixed = std.sys.EnvMap.from([
+        ("LOCALAPPDATA", "C:\\Users\\Test User\\AppData\\Local"),
+        ("USERPROFILE", "C:\\Users\\Test User"),
+        ("SystemRoot", "C:\\Windows"),
+        ("PATH", "C:\\Windows\\System32"),
+        ("CODEX_INSTALL_DIR", "C:\\other"),
+        ("CODEX_RELEASE", "0.10.0"),
+        ("CODEX_NON_INTERACTIVE", "0"),
+    ])?
+    provide { std.sys.Env.Fixed(move fixed) } {
+        let env = installer_env(true)
+        assert env.contains("OS=Windows_NT")
+        assert env.contains("CODEX_NON_INTERACTIVE=1")
+        assert env.contains("LOCALAPPDATA=C:\\Users\\Test User\\AppData\\Local")
+        assert env.contains("USERPROFILE=C:\\Users\\Test User")
+        assert env.contains("PATH=C:\\Windows\\System32")
+        assert !env.contains("CODEX_INSTALL_DIR=C:\\other")
+        assert !env.contains("CODEX_RELEASE=0.10.0")
+        assert !env.contains("CODEX_NON_INTERACTIVE=0")
+        assert !installer_env(false).contains("OS=Windows_NT")
+    }
 }
 
 // Exercise the official Windows sandbox with the user's own Codex home.

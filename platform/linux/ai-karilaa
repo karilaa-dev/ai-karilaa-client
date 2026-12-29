@@ -134,13 +134,12 @@ toggle_access() {
     say 'Full access lets the website and potentially its owner run commands, use the network and change any file your account can edit, without asking again.' \
         'С полным доступом сайт и, возможно, его владелец смогут без подтверждения выполнять команды, использовать сеть и изменять любые доступные вам файлы.' \
         'З повним доступом сайт і, можливо, його власник зможуть без підтвердження виконувати команди, використовувати мережу й змінювати будь-які доступні вам файли.'
-    for seconds in 5 4 3 2 1; do printf ' %s' "$seconds"; sleep 1; done
     printf '\n'
     say 'Enable Full access and restart the client?' 'Включить полный доступ и перезапустить клиент?' 'Увімкнути повний доступ і перезапустити клієнт?'
     option=--enable-full-access
   fi
   read -r -p ' [y/N] ' answer
-  [[ "$answer" =~ ^(y|Y|yes|Yes|да|так)$ ]] || exit 0
+  accepted "$answer" || exit 0
   file=$(mktemp ./access.XXXXXXXX)
   trap 'rm -f -- "$file"' EXIT
   printf 'AI_KARILAA_OPTIONS=%s\n' "$option" > "$file"

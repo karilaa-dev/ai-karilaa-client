@@ -41,6 +41,10 @@ fn input(mut children: Vec<Executor>, id: str, raw: str) -> str {
         try {
             let packet = std.json.Value.parse(raw)?.get("packet")?
             if !packet.is_object() { return "invalid" }
+            if children[i].auto && platform() == "linux" && field_str(packet, "method") == "fs/getMetadata" {
+                let .Some(guarded) = linux_metadata(packet, children[i].folder) else { return "sandbox" }
+                packet = move guarded
+            }
             if children[i].auto && !auto_packet(packet, children[i].folder, windows(), children[i].level) { return "sandbox" }
             let line = packet.encode()
             line.push("\n")
