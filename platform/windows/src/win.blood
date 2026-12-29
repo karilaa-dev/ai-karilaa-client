@@ -11,6 +11,13 @@ struct Msg {
 }
 
 extern service Win {
+    fn alloc(flags: u32, count: u64) -> u64 = "LocalAlloc"
+    fn free(buf: u64) -> u64 = "LocalFree"
+    fn init(p: u64) -> i32 = "OleInitialize"
+    fn uninit() = "OleUninitialize"
+    fn browse(mut dialog: Browse) -> u64 = "SHBrowseForFolderW"
+    fn path(item: u64, @ptr mut buf: [u16], count: u32, flags: u32) -> i32 = "SHGetPathFromIDListEx"
+    fn free_item(item: u64) = "CoTaskMemFree"
     fn create(ex: u32, @ptr cls: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
         owner: u64, id: u64, instance: u64, data: u64) -> u64 = "CreateWindowExW"
     fn destroy(w: u64) -> i32 = "DestroyWindow"
@@ -118,4 +125,27 @@ fn menu(w: u64, login: bool, disabled: bool) -> u64 needs { Win } {
     let _ = Win.cursor(mut point)
     let _ = Win.foreground(w)
     Win.popup(m, 0x102, point.x, point.y, 0, w, 0).to_u64()
+}
+
+@repr(C)
+struct Browse {
+    owner: u64, root: u64 = 0, display: u64, title: u64 = 0,
+    flags: u32 = 0x51, callback: u64 = 0, arg: u64 = 0, image: i32 = 0,
+}
+
+fn choose(w: u64) -> Option<str> needs { Win } {
+    if Win.init(0) < 0 { return .None }
+    defer Win.uninit()
+    let display = Win.alloc(64, 520)
+    if display == 0 { return .None }
+    defer { let _ = Win.free(display) }
+    let dialog = Browse { owner: w, display }
+    let item = Win.browse(mut dialog)
+    if item == 0 { return .None }
+    defer Win.free_item(item)
+    let buf = Vec.filled<u16>(4096, 0)
+    if Win.path(item, mut buf.items.slice_mut(0, 4096), 4096, 0) == 0 { return .None }
+    let n: u64 = 0
+    while n < buf.len() && buf[n] != 0 { n += 1 }
+    .Some(std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..n]))
 }

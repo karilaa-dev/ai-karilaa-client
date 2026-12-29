@@ -55,7 +55,7 @@ fn sandbox(w: u64, base: str, state: str) -> bool needs { Win, std.sys.Env, std.
 }
 
 fn setup(w: u64, base: str, state: str) -> bool
-    needs { Win, ui.desktop.Host, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    needs { Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let _ = field(w, "STATIC", "While active, this app lets the website and potentially its owner run commands and read files on your PC. Only connect to a website you trust.", 0, 0, 20, 18, 456, 58)
     let _ = field(w, "STATIC", "Website address", 0, 0, 20, 78, 450, 20)
     let url = field(w, "EDIT", "", 11, 0x810080, 20, 100, 454, 26)
@@ -75,8 +75,7 @@ fn setup(w: u64, base: str, state: str) -> bool
         let action = poll(w, true)
         if action == 3 || action == 2 { return false }
         if action == 4 {
-            let chosen = try { ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_files: false, can_choose_directories: true })? } catch { _ => .None }
-            if chosen is .Some(paths) && !paths.is_empty() { let _ = Win.set(folder, wide(paths[0])) }
+            if choose(w) is .Some(path) { let _ = Win.set(folder, wide(path)) }
         }
         if action == 1 {
             if text(url).is_empty() || text(code).is_empty() || text(name).is_empty() || text(folder).is_empty() {
@@ -146,7 +145,7 @@ fn run(w: u64, exe: str, base: str, state: str) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, Win, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { std.sys.Host, std.os.Libc, Win } {
         let lock = Win.mutex(0, 0, wide("Local\\AI-KaRiLaA-Desktop"))
         if lock == 0 || Win.last_error() == 183 { return 1 }
         defer { let _ = Win.close(lock) }
