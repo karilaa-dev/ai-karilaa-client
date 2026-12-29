@@ -23,8 +23,11 @@ fn set_login(exe: str, enabled: bool) -> bool needs { Win } {
     Win.delete_key(key, path, name) == 0
 }
 
-fn run(w: u64, exe: str, base: str, state: str, lang: str) -> u8
-    needs { Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn run(mut d: Desktop) -> u8
+    needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let w = d.owner
+    let base = d.base.clone()
+    let lang = d.model.lang.clone()
     let icon = Win.load_image(0, wide(at(base, "logo.ico")), 1, 16, 16, 0x10)
     if icon == 0 { return 1 }
     defer { let _ = Win.destroy_icon(icon) }
@@ -40,74 +43,124 @@ fn run(w: u64, exe: str, base: str, state: str, lang: str) -> u8
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
     let monitor = try { std.sys.spawn_io(core(base, "updates"), options)? } catch { _ => return 1 }
-    let code = run_tray(w, exe, base, state, lang, mut monitor, mut activity)
+    let code = run_tray(mut d, mut monitor, mut activity)
+    close_panel(mut d)
     monitor.abort()
     code
 }
 
-fn run_tray(w: u64, exe: str, base: str, state: str, lang: str, mut monitor: std.sys.IoChild, mut activity: Activity) -> u8
-    needs { Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    let available = false
-    let file = at(state, "tray.txt")
-    let prefs = try { std.sys.Fs.read_text(file)? } catch { _ => "" }
-    let full = prefs.contains("full")
-    let login = prefs.contains("login")
+// A worker owns every live session. UI-only actions never reach here:
+// only these actions can stop that worker and change its authority.
+@derive(Copy, Eq)
+enum Task { Stop, Restart, Pair, InstallCodex }
+
+fn run_tray(mut d: Desktop, mut monitor: std.sys.IoChild, mut activity: Activity) -> u8
+    needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let w = d.owner
     loop {
-        let cmd = core(base, "tray")
-        if full { cmd.args.push("--enable-full-access") }
+        let cmd = core(d.base, "tray")
+        if d.model.full { cmd.args.push("--enable-full-access") }
         let options = std.sys.SpawnOptions.piped()
         options.stderr = .Null
         let worker = try { std.sys.spawn_io(cmd, options)? } catch { _ => return 1 }
-        loop {
-            refresh(mut activity, mut worker)
-            available = read_flag(mut monitor, available)
-            let event = poll(w, false)
-            let action = if event == 9 { menu(w, login, full, lang, activity.active, available) } else { event }
-            if action == 3 { worker.abort(); return 0 }
-            if action == 5 && available && update(w, base, state, lang, mut worker, mut activity, false) {
-                worker.abort()
-                return 0
-            }
-            if action == 1 || action == 2 {
-                if action == 1 && set_login(exe, !login) { login = !login }
-                if action == 2 {
-                    if !full && !confirm_full(lang) { continue }
-                    full = !full
-                }
-                let flags = if login { "login " } else { "" }
-                if full { flags.push("full") }
-                try { std.sys.write_text(file, flags)? } catch { _ => { worker.abort(); return 1 } }
-                if action == 2 {
-                    worker.abort()
-                    if activity.active { activity.active = false; let _ = Win.notify(1, activity.idle) }
-                    break
-                }
-            }
-            let status = try { worker.try_wait()? } catch { _ => { worker.abort(); return 1 } }
-            if status is .Some(exit) {
-                let task = match exit { .Code { code } => code, _ => 0 }
-                if task == 44 {
-                    let success = update(w, base, state, lang, mut worker, mut activity, true)
-                    worker.abort()
-                    if success { return 0 }
-                    break
-                }
-                worker.abort()
-                if task == 45 {
-                    if !invoke(core(base, "install-codex")) {
-                        let _ = Win.alert(w, wide(tr(lang, "Codex update failed.", "Не удалось обновить Codex.", "Не вдалося оновити Codex.")), wide("AI KaRiLaA"), 48)
-                    }
-                    break
-                }
-                return 0
-            }
-            std.time.sleep(std.time.millis(40))
+        let task = wait_for_task(mut d, mut monitor, mut worker, mut activity)
+        worker.abort()
+        if task == .Stop { return 0 }
+        if task == .Pair {
+            stop_scan(mut d)
+            if pair(mut d) { close_panel(mut d) }
         }
+        if task == .InstallCodex {
+            stop_scan(mut d)
+            let install = core(d.base, "install-codex")
+            let lang = d.model.lang.clone()
+            let status = if d.window.is_some() {
+                dialog_task(mut d, install, "", false,
+                    tr(lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…"))
+            } else if invoke(install) { Result.Exit(0) } else { Result.Exit(1) }
+            if status is .Exit(code) && code != 0 {
+                let _ = Win.alert(owner(w), wide(tr(lang, "Codex update failed.", "Не удалось обновить Codex.", "Не вдалося оновити Codex.")), wide("AI KaRiLaA"), 48)
+            }
+            if d.window.is_some() { scan(mut d) }
+        }
+        if activity.active { activity.active = false; let _ = Win.notify(1, activity.idle) }
+        d.model.busy = false
+        redraw(mut d)
+    }
+}
+
+fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.sys.IoChild, mut activity: Activity) -> Task
+    needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let w = d.owner
+    loop {
+        refresh(mut activity, mut worker)
+        let available = read_flag(mut monitor, d.model.available)
+        if d.model.busy != activity.active || d.model.available != available {
+            d.model.busy = activity.active
+            d.model.available = available
+            redraw(mut d)
+        }
+        let event = if d.window.is_some() {
+            let action = step_panel(mut d)
+            match action {
+                .Cancel => { close_panel(mut d); 0 }
+                .Login => 1
+                .Full => 2
+                .Update => 5
+                .Connect => 8
+                .Codex => 45
+                _ => Win.proc(w, -21, 0)
+            }
+        } else { poll(w, false) }
+        let lang = d.model.lang.clone()
+        let action = if event == 9 { menu(w, d.model.login, d.model.full, lang, activity.active, d.model.available) } else { event }
+        if action == 3 { return .Stop }
+        if action == 7 && d.window.is_none() { let _ = open_panel(mut d, false) }
+        if action == 5 && d.model.available {
+            close_panel(mut d)
+            if update(w, d.base, d.state, lang, mut worker, mut activity, false) { return .Stop }
+        }
+        if action == 1 && set_login(d.exe, !d.model.login) {
+            d.model.login = !d.model.login
+            let _ = save_prefs(d)
+            redraw(mut d)
+        }
+        if action == 2 {
+            if !d.model.full {
+                if activity.active || !confirm_full(lang) { continue }
+                refresh(mut activity, mut worker)
+                if activity.active { continue }
+            }
+            d.model.full = !d.model.full
+            if !save_prefs(d) { return .Stop }
+            return .Restart
+        }
+        if action == 8 || action == 45 {
+            if action == 45 && Win.alert(owner(w), wide(tr(lang,
+                "Install the latest Codex CLI with OpenAI’s official installer?",
+                "Установить последнюю версию Codex CLI официальным установщиком OpenAI?",
+                "Установити останню версію Codex CLI офіційним інсталятором OpenAI?")),
+                wide("AI KaRiLaA"), 0x124) != 6 { continue }
+            refresh(mut activity, mut worker)
+            if !activity.active { return if action == 8 { .Pair } else { .InstallCodex } }
+        }
+        let status = try { worker.try_wait()? } catch { _ => return .Stop }
+        if status is .Some(exit) {
+            let task = match exit { .Code { code } => code, _ => 0 }
+            if task == 44 {
+                close_panel(mut d)
+                if update(w, d.base, d.state, lang, mut worker, mut activity, true) { return .Stop }
+                return .Restart
+            }
+            if task == 45 { return .InstallCodex }
+            return .Stop
+        }
+        if d.window.is_none() { std.time.sleep(std.time.millis(40)) }
     }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, Win } {
+    provide { std.sys.Host, std.os.Libc, Win, ui.WindowHost } {
         let lock = Win.mutex(0, 0, wide("Local\\AI-KaRiLaA-Desktop"))
         if lock == 0 || Win.last_error() == 183 { return 1 }
         defer { let _ = Win.close(lock) }
@@ -115,12 +168,15 @@ pub fn main() -> u8 {
         let base = try { std.path.parent_in(.Windows, exe)? } catch { _ => return 1 }
         let state = at(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "AI Karilaa")
         let lang = language(state)
-        let window = Win.create(0x10000, wide("STATIC"), wide(tr(lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA")), 0x00ca0000, -2147483648, 0, 510, 428, 0, 0, 0, 0)
+        let window = Win.create(0x10000, wide("STATIC"), wide("AI KaRiLaA"), 0, 0, 0, 0, 0, 0, 0, 0, 0)
         if window == 0 { return 1 }
         defer { let _ = Win.destroy(window) }
         let _ = Win.proc(window, -4, Win.callback().raw())
         if !check(window, base, lang) { return 0 }
-        if !invoke(core(base, "status")) && !setup(window, base, state, lang) { return 0 }
-        run(window, exe, base, state, lang)
+        let model = read_prefs(state, lang)
+        let desktop = Desktop { owner: window, exe, base, state, model }
+        defer dispose(move desktop)
+        if !invoke(core(desktop.base, "status")) && !setup(mut desktop) { return 0 }
+        run(mut desktop)
     }
 }

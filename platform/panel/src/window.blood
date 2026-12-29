@@ -1,0 +1,57 @@
+namespace panel
+
+pub struct Window {
+    host: ui.Window
+    scene: ui.Scene<Msg>
+    events: buf<ui.engine.HostEvent>
+    dark: bool
+}
+
+pub fn open(mut s: State) -> Window needs { ui.WindowHost } {
+    if s.pairing { s.page = 1 }
+    s.current_site = s.site.clone()
+    s.current_folder = s.folder.clone()
+    let title = if s.pairing { tr(s.lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA") }
+        else { tr(s.lang, "AI KaRiLaA Settings", "Настройки AI KaRiLaA", "Параметри AI KaRiLaA") }
+    let host = ui.Window.open(844.0, 576.0, title, theme(s), .Standard { min_w_pt: 792.0, min_h_pt: 480.0 })
+    let _ = host.set_dock_icon_visible(false)
+    Window {
+        host: move host,
+        scene: ui.Scene.open<Msg>(128, 844.0, 576.0),
+        events: std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }),
+        dark: s.dark,
+    }
+}
+
+pub fn Window.valid(w: Window) -> bool { w.host.is_open() }
+
+pub fn Window.close(mut w: Window) needs { ui.WindowHost } { w.host.close() }
+
+pub fn Window.redraw(mut w: Window) { w.scene.invalidate() }
+
+/// Pump the platform event loop in small batches so the tray can keep up
+/// with worker state, update checks and cancellation while settings is open.
+pub fn Window.step(mut w: Window, mut s: State) -> Action needs { ui.WindowHost } {
+    s.action = .None
+    let alive = {
+        let events = std.buf.slice_mut<ui.engine.HostEvent>(mut w.events, 0u64, 32u64)
+        w.host.poll_inputs_with(32u64, mut events, mut w.scene, mut s, ui.OutlineText {}, draw, on)
+    }
+    if !alive { return .Cancel }
+    if w.dark != s.dark {
+        w.dark = s.dark
+        let _ = w.host.set_theme(theme(s))
+        w.redraw()
+    }
+    if s.paste {
+        s.paste = false
+        pasted(mut s, w.host.clipboard_read() ?? "")
+        w.redraw()
+    }
+    let kind = w.scene.step_host_with(s, mut w.host, draw)
+    let active = w.scene.wants_frame()
+    if !(kind is .Idle) || w.host.has_pending_submit() || w.host.needs_active_disarm(active) {
+        let _ = w.host.present(mut w.scene, kind, active)
+    }
+    s.action
+}

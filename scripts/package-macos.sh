@@ -44,7 +44,12 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$work/Logo.iconset" -o "$resources/Logo.icns"
 export MACOSX_DEPLOYMENT_TARGET=15.0
-(cd "$src" && blood pkg fetch && blood load . && blood build --release -o "$contents/MacOS/AI KaRiLaA")
+(
+  cd "$root/platform"
+  blood --frozen pkg fetch
+  blood --frozen load .
+  blood --frozen build status.main --release -o "$contents/MacOS/AI KaRiLaA"
+)
 "$contents/MacOS/AI KaRiLaA" --verify
 sign_release() (
   export "${keys[@]}"

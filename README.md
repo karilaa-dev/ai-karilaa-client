@@ -64,7 +64,11 @@ If the browser cannot open, you are using a headless machine or the request expi
 
 Connecting to a public website does not require local network discovery or Full access. On macOS, setup reads the computer name locally. If the default folder is inaccessible, select another writable folder.
 
-## Updates
+## Settings and updates
+
+On Windows and macOS, open **Settings** from the tray or menu bar. **General** controls launch at login and Full access. **Connection** lets you change the website or default folder through a fresh pairing. **Updates** shows both installed versions and lets you install or update Codex and update AI KaRiLaA when the computer is idle.
+
+You can run several chats at once on the same computer. Choose **Default** to give each new chat its own folder. If you deliberately choose the same project folder in two chats, both can modify the same files.
 
 **Settings → Computers** shows the versions reported by each connected client. When a newer stable version is available, choose the component to update and confirm. The client must be idle. Only the two built-in updaters can be requested. The website cannot supply an installer, URL or command. A pinned `AI_KARILAA_CODEX` installation requires manual updates. Check the reported version after the client reconnects.
 
@@ -80,7 +84,7 @@ Test downloads are kept for 14 days. Windows test installers are unsigned. Mac t
 
 ## Build and test
 
-The runtime is written in [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). Blood libraries provide HTTP, WebSockets, TLS, JSON, process and file handling. The Windows tray and macOS menu bar use Blood's native bindings to the OS interfaces. CI uses Bun to fetch a pinned official Codex CLI for discovery tests only. The runtime and release packages use the existing local Codex installation.
+The runtime is written in [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). Blood libraries provide HTTP, WebSockets, TLS, JSON, process and file handling. Windows and macOS share the Blood UI setup and settings panel in `platform/panel`. The tray and menu bar use native bindings. CI uses Bun to fetch a pinned official Codex CLI for tests only. The release packages use the existing local Codex installation.
 
 Install the pinned Blood toolchain, a compatible Clang. In the repository root, run these checks.
 

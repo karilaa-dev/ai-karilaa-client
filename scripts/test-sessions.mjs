@@ -191,6 +191,9 @@ try {
   const defaults = Bun.spawnSync([worker, "setup-defaults"], { cwd: profile, env });
   assert.equal(defaults.exitCode, 0);
   assert.equal(defaults.stdout.toString(), server.url.origin + "\n" + project + "\n");
+  const settings = Bun.spawnSync([worker, "settings-local"], { cwd: profile, env });
+  assert.equal(settings.exitCode, 0);
+  assert.equal(settings.stdout.toString(), [version, codexVersion, "0", "0", ""].join("\n"));
   const code = ["K2", invitation, serverKey].join(".");
   async function enroll(address, token, expected) {
     const input = [address, token, "Test computer", project, ""].join("\n");

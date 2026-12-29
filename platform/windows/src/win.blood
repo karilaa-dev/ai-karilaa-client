@@ -27,7 +27,7 @@ extern service Win {
     fn enable(w: u64, enabled: i32) -> i32 = "EnableWindow"
     fn documents(w: u64, folder: i32, token: u64, flags: u32, @ptr mut path: [u16]) -> i32 = "SHGetFolderPathW"
     fn focus(w: u64) -> u64 = "SetFocus"
-    fn read(w: u64, @ptr mut buf: [u16], len: i32) -> i32 = "GetWindowTextW"
+    fn active() -> u64 = "GetActiveWindow"
     fn set(w: u64, @ptr text: [u16]) -> i32 = "SetWindowTextW"
     fn send(w: u64, msg: u32, wp: u64, lp: u64) -> u64 = "SendMessageW"
     fn alert(w: u64, @ptr text: [u16], @ptr caption: [u16], style: u32) -> i32 = "MessageBoxW"
@@ -64,10 +64,11 @@ extern service Dispatch {
 // Post UI events back to the main Blood loop. Never keep a borrowed object in Win32.
 @c_fn("ka_window_proc")
 pub fn window_proc(w: u64, msg: u32, wp: u64, lp: u64) -> u64 {
-    provide { Dispatch } {
+    provide { Dispatch, Win } {
+        // The Blood UI event pump dispatches messages for every window on
+        // this thread. Keep menu clicks for the tray loop while Settings is open.
+        if msg == 0x8002 { let _ = Win.proc(w, -21, wp); return 0 }
         if msg == 0x0010 { let _ = Dispatch.post(w, 0x8002, 3, 0); return 0 }
-        // EN_CHANGE from the optional pairing code field.
-        if msg == 0x0111 && wp == 0x0300000c { let _ = Dispatch.post(w, 0x8002, 12, 0); return 0 }
         if msg == 0x0111 && wp < 65536 { let _ = Dispatch.post(w, 0x8002, wp, 0); return 0 }
         if msg == 0x8001 && (lp == 0x0205 || lp == 0x0202) {
             let _ = Dispatch.post(w, 0x8002, 9, 0)
@@ -83,11 +84,9 @@ fn wide(s: str) -> Vec<u16> {
     units
 }
 
-fn text(w: u64) -> str needs { Win } {
-    let buf = Vec.filled<u16>(4096, 0)
-    let n = Win.read(w, mut buf.items.slice_mut(0,4096), 4096)
-    if n <= 0 { return "" }
-    std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..n.to_u64()]).trim()
+fn owner(w: u64) -> u64 needs { Win } {
+    let active = Win.active()
+    if active != 0 { active } else { w }
 }
 
 fn field(owner: u64, cls: str, label: str, id: u64, style: u32, x: i32, y: i32, width: i32, height: i32) -> u64 needs { Win } {
@@ -124,8 +123,10 @@ fn icon_bytes(window: u64, icon: u64, tooltip: str) -> std.bytes.Bytes {
 fn menu(w: u64, login: bool, full: bool, lang: str, active: bool, available: bool) -> u64 needs { Win } {
     let m = Win.menu()
     defer { let _ = Win.free_menu(m) }
+    let _ = Win.append(m, 0, 7, wide(tr(lang, "Settings…", "Настройки…", "Параметри…")))
+    let _ = Win.append(m, 0x800, 0, wide(""))
     let _ = Win.append(m, if login { 8 } else { 0 }, 1, wide(tr(lang, "Auto start", "Автозапуск", "Автозапуск")))
-    let _ = Win.append(m, if full { 8 } else { 0 }, 2, wide(tr(lang, "Enable full access mode", "Включить полный доступ", "Увімкнути повний доступ")))
+    let _ = Win.append(m, if full { 8 } else if active { 1 } else { 0 }, 2, wide(tr(lang, "Enable full access mode", "Включить полный доступ", "Увімкнути повний доступ")))
     let label = if active && available { tr(lang, "Update when idle", "Обновление после завершения работы", "Оновлення після завершення роботи") }
         else { tr(lang, "Update", "Обновить", "Оновити") }
     let _ = Win.append(m, if available && !active { 0 } else { 1 }, 5, wide(label))

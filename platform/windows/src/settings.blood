@@ -1,0 +1,187 @@
+namespace tray
+
+// Only allocate a Blood UI surface while setup or Settings is visible.
+// The idle tray keeps its small, hidden Win32 message owner.
+struct Desktop {
+    base: str, state: str, exe: str, owner: u64,
+    model: panel.State,
+    window: Option<panel.Window> = .None,
+    scan: Option<std.sys.IoChild> = .None,
+}
+
+fn preferences(saved: str, lang: str) -> panel.State {
+    let model = panel.State { lang: lang.clone() }
+    // Only an exact permission flag is an opt-in. Unknown or damaged
+    // preferences must not turn an unrestricted worker on.
+    for flag in saved.split(" ") {
+        match flag {
+            "login" => model.login = true
+            "light" => model.dark = false
+            "full" => model.full = true
+            "" => ()
+            _ => return panel.State { lang: lang.clone() }
+        }
+    }
+    model
+}
+
+fn read_prefs(state: str, lang: str) -> panel.State needs { std.sys.Fs } {
+    let saved = try { std.sys.Fs.read_text(at(state, "tray.txt"))? } catch { _ => "" }
+    preferences(saved, lang)
+}
+
+fn flags(model: panel.State) -> str {
+    let text = if model.login { "login " } else { "" }
+    if model.full { text.push("full ") }
+    if !model.dark { text.push("light") }
+    text.trim()
+}
+
+fn save_prefs(d: Desktop) -> bool needs { std.sys.Fs, Win } {
+    try {
+        std.sys.write_text(at(d.state, "tray.txt"), flags(d.model))?
+        std.sys.write_text(at(d.state, "language.txt"), d.model.lang)?
+        true
+    } catch {
+        _ => {
+            let _ = Win.alert(owner(d.owner), wide(tr(d.model.lang, "Could not save your preferences.",
+                "Не удалось сохранить настройки.", "Не вдалося зберегти параметри.")), wide("AI KaRiLaA"), 48)
+            false
+        }
+    }
+}
+
+fn redraw(mut d: Desktop) {
+    if d.window.take() is .Some(win) {
+        win.redraw()
+        d.window = .Some(move win)
+    }
+}
+
+fn stop_scan(mut d: Desktop) needs { std.sys.Process } {
+    if d.scan.take() is .Some(child) { child.abort() }
+    d.model.checking = false
+}
+
+// The remote version check can take several seconds when offline. It must
+// never block local controls, cancellation or the worker activity indicator.
+fn scan(mut d: Desktop) needs { std.sys.Process } {
+    if d.scan.is_some() { return }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = try { std.sys.spawn_io(core(d.base, "settings"), options)? } catch { _ => return }
+    child.close_stdin()
+    if std.mem.replace(mut d.scan, .Some(move child)) is .Some(old) { old.abort() }
+    d.model.checking = true
+    redraw(mut d)
+}
+
+fn finish_scan(mut d: Desktop) needs { std.sys.Process } {
+    let .Some(child) = d.scan.take() else { return }
+    let done = try { child.try_wait()?.is_some() } catch { _ => true }
+    if !done {
+        if std.mem.replace(mut d.scan, .Some(move child)) is .Some(old) { old.abort() }
+        return
+    }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 256 {
+        let count = try { child.read_stdout_within(mut bytes, 0)? } catch { _ => 0 }
+        if count == 0 { break }
+    }
+    if bytes.len() < 256 {
+        let report = try { bytes.to_str()? } catch { _ => "" }
+        panel.details(mut d.model, report)
+    }
+    child.abort()
+    d.model.checking = false
+    redraw(mut d)
+}
+
+fn close_panel(mut d: Desktop) needs { ui.WindowHost, std.sys.Process } {
+    stop_scan(mut d)
+    if d.window.take() is .Some(win) { win.close() }
+    d.model.code = ""
+    d.model.manual = false
+    d.model.failed_paste = false
+    d.model.request_full = false
+    d.model.progress = ""
+    d.model.pairing = false
+}
+
+fn open_panel(mut d: Desktop, pairing: bool) -> bool needs { Win, ui.WindowHost, std.sys.Process, std.sys.Env } {
+    let saved = try { std.sys.Process.run(core(d.base, "setup-defaults"))?.stdout } catch { _ => "" }
+    let defaults = saved.lines()
+    let reuse = defaults.len() == 2 && !defaults[0].is_empty() && !defaults[1].is_empty()
+    d.model.site = if reuse { defaults[0].clone() } else { "https://aitg.karilaa.dev" }
+    d.model.folder = if reuse { defaults[1].clone() } else { at(documents(), "AI KaRiLaA") }
+    d.model.pairing = pairing
+    d.model.page = if pairing { 1 } else { 0 }
+    let win = panel.open(mut d.model)
+    if !win.valid() {
+        win.close()
+        let _ = Win.alert(d.owner, wide(tr(d.model.lang, "Could not open the settings window.",
+            "Не удалось открыть окно настроек.", "Не вдалося відкрити вікно параметрів.")), wide("AI KaRiLaA"), 48)
+        return false
+    }
+    d.window = .Some(move win)
+    if !pairing {
+        let current = try { std.sys.Process.run(core(d.base, "settings-local"))?.stdout } catch { _ => "" }
+        let available = d.model.available
+        panel.details(mut d.model, current)
+        d.model.available = available
+        scan(mut d)
+    }
+    true
+}
+
+fn step_panel(mut d: Desktop) -> panel.Action needs { ui.WindowHost, std.sys.Process, Win, std.sys.Fs } {
+    finish_scan(mut d)
+    let .Some(win) = d.window.take() else { return .None }
+    let dark = d.model.dark
+    let action = win.step(mut d.model)
+    d.window = .Some(move win)
+    if action == .Language || dark != d.model.dark { let _ = save_prefs(d) }
+    if action == .Browse {
+        if choose(owner(d.owner)) is .Some(folder) {
+            d.model.folder = move folder
+            redraw(mut d)
+        }
+    }
+    if action == .Refresh { scan(mut d) }
+    action
+}
+
+@derive(Copy)
+enum Result { Exit(u8), Cancel }
+
+// Pump the Blood UI while a separate worker tests Codex or waits for browser
+// approval. The browser must outlive cancellation of the setup worker.
+fn dialog_task(mut d: Desktop, cmd: std.sys.Command, input: str, browser: bool, label: str) -> Result
+    needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stdout = .Null
+    options.stderr = .Null
+    options.detached = browser
+    let child = try { std.sys.spawn_io(cmd, options)? } catch { _ => return .Exit(1) }
+    if !input.is_empty() {
+        try { child.write_all(input)? } catch { _ => { child.abort(); return .Exit(1) } }
+    }
+    child.close_stdin()
+    d.model.progress = label.clone()
+    redraw(mut d)
+    defer { d.model.progress = ""; redraw(mut d) }
+    loop {
+        let status = try { child.try_wait()? } catch { _ => { child.abort(); return .Exit(1) } }
+        if status is .Some(exit) {
+            child.abort()
+            return .Exit(match exit { .Code { code } => code, _ => 1 })
+        }
+        if step_panel(mut d) == .Cancel { child.abort(); return .Cancel }
+    }
+}
+
+fn dispose(move d: Desktop) needs { ui.WindowHost, std.sys.Process } {
+    let Desktop { base: _, state: _, exe: _, owner: _, model: _, window, scan } = move d
+    if move scan is .Some(child) { child.abort() }
+    if move window is .Some(win) { win.close() }
+}

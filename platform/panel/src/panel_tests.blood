@@ -1,0 +1,50 @@
+namespace panel
+
+test "settings keeps version, busy and update controls in sync" {
+    let s = State {}
+    details(mut s, "0.0.6\n0.180.0\n0\n0\n")
+    assert s.client_version == "0.0.6" && s.codex_version == "0.180.0"
+    let _ = on(mut s, .Update, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    details(mut s, "0.0.6\n\n1\n1\n")
+    assert s.available && s.codex_update && s.codex_version.is_empty()
+    s.busy = true
+    let _ = on(mut s, .Full, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Update, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    s.busy = false
+    let _ = on(mut s, .Codex, ui.Cmds.new<Msg>())
+    assert s.action == .Codex
+    s.action = .None
+    let _ = on(mut s, .Update, ui.Cmds.new<Msg>())
+    assert s.action == .Update
+}
+
+test "switching website clears pasted approval and requested permissions" {
+    let s = State { pairing: true, manual: true, request_full: true }
+    pasted(mut s, "K2.test")
+    assert !s.code.is_empty()
+    let _ = on(mut s, .Website("https://new.example"), ui.Cmds.new<Msg>())
+    assert s.site == "https://new.example" && s.code.is_empty() && !s.request_full
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    assert s.action == .None
+    let _ = on(mut s, .Manual, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Connect, ui.Cmds.new<Msg>())
+    assert s.action == .Connect
+}
+
+test "settings and setup render at minimum size in all languages" {
+    for lang in ["en", "ru", "uk"] {
+        for page in [0u8, 1u8, 2u8] {
+            let s = State { lang: lang.clone(), page, dark: page != 1, manual: true,
+                site: "https://aitg.karilaa.dev", folder: "/Users/test/Documents/AI KaRiLaA" }
+            let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
+            let host = ui.Window.headless(theme(s))
+            let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+            assert w.slab.v.decl.find(ui.key("window").child("content")).is_some()
+        }
+    }
+}

@@ -20,18 +20,6 @@ fn language() -> str needs { Cocoa } {
     "en"
 }
 
-fn choose_language() needs { Cocoa } {
-    let alert = Cocoa.new_obj(Cocoa.alerts())
-    defer Cocoa.release(alert)
-    Cocoa.title(alert, ns("Language · Язык · Мова"))
-    for name in ["English", "Русский", "Українська"] { let _ = Cocoa.button(alert, ns(name)) }
-    match Cocoa.modal(alert) {
-        1000 => save("ClientLanguage", "en"),
-        1001 => save("ClientLanguage", "ru"),
-        1002 => save("ClientLanguage", "uk"),
-        _ => (),
-    }
-}
 
 // Menu bar apps have no default Edit menu. Route editing actions through
 // AppKit's responder chain, including in the secure pairing field.

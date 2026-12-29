@@ -50,7 +50,7 @@ fn step(app: Obj) needs { Cocoa } {
 }
 
 fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
-    needs { Cocoa, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    needs { Cocoa, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc, ui.WindowHost } {
     let .Some(image) = icon("$resources/Tray.png") else { return 1 }
     let .Some(cls) = Cocoa.subclass(Cocoa.objects(), c"KarilaaTrayController", 0) else { return 1 }
     let sel = Cocoa.selector(c"choose:")
@@ -60,13 +60,6 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     editing(app)
     let target = Cocoa.new_obj(cls)
     defer Cocoa.release(target)
-    if !verify {
-        if !ensure_codex(app, exe, language()) { return 1 }
-        if !invoke(exe, "status") {
-            save("AllowFullAccess", "no")
-            if !setup(app, exe, target, home) { return 0 }
-        }
-    }
     let lang = language()
     let menu = Cocoa.new_obj(Cocoa.menus())
     defer Cocoa.release(menu)
@@ -75,6 +68,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     let access = option(menu, target, sel, full_title(lang), "lock.open")
     let update = option(menu, target, sel, tr(lang, "Update", "Обновить", "Оновити"), "arrow.down.circle")
     Cocoa.enabled(update, false)
+    let settings = option(menu, target, sel, settings_title(lang), "gearshape")
     let close = option(menu, target, sel, tr(lang, "Close", "Закрыть", "Закрити"), "xmark.circle")
     if verify {
         // Exercise AppKit callbacks and native input controls on the build host.
@@ -115,8 +109,19 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         if !Cocoa.is_enabled(update) { return 1 }
         Cocoa.perform(menu, 1)
         if !selected(access) || selected(login) || selected(close) { return 1 }
+        Cocoa.perform(menu, 3)
+        if !selected(settings) || selected(close) { return 1 }
+        let state = panel.State { site: "https://example.invalid", folder: "/Users/Test/Моя папка", pairing: true }
+        panel.details(mut state, "0.0.5\n0.180.0\n0\n1\n")
+        if state.client_version != "0.0.5" || !state.codex_update { return 1 }
         return 0
     }
+    let watch = try { std.sys.spawn_io(command(exe, "updates"), std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
+    defer watch.abort()
+    if !invoke(exe, "status") {
+        let state = read_settings(exe, home, true)
+        if setup(app, exe, resources, target, mut state, mut watch) != .Connect { return 0 }
+    } else if !ensure_codex(app, exe, lang) { return 1 }
     let bar = Cocoa.bar(Cocoa.bars())
     let item = Cocoa.item(bar, -1.0)
     defer Cocoa.remove(bar, item)
@@ -126,10 +131,12 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     Cocoa.set_menu(item, menu)
     let service = Cocoa.login(Cocoa.services())
     let full = pref("AllowFullAccess") == "yes"
-    let watch = try { std.sys.spawn_io(command(exe, "updates"), std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
     let available = false
-    defer watch.abort()
+    let show_settings = false
+    let tray = Tray { button, login, access, update, settings, close }
     loop {
+        lang = language()
+        translate(tray, lang)
         let cmd = command(exe, "tray")
         if full { cmd.args.push("--enable-full-access") }
         Cocoa.check(access, if full { 1 } else { 0 })
@@ -141,6 +148,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
             if active != busy { busy = active; activity(button, busy, lang) }
             available = pipe_flag(mut watch, available)
             Cocoa.enabled(update, available && !busy)
+            Cocoa.enabled(access, full || !busy)
             let enabled = Cocoa.login_status(service) == 1
             Cocoa.check(login, if enabled { 1 } else { 0 })
             step(app)
@@ -149,9 +157,33 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                 worker.abort()
                 return 0
             }
-            if selected(login) {
-                let ok = if enabled { Cocoa.disable(service, 0) } else { Cocoa.enable(service, 0) }
-                if !ok || Cocoa.login_status(service) == 2 { notify(tr(lang, "Check Login Items in System Settings.", "Проверьте объекты входа в настройках системы.", "Перевірте елементи входу в параметрах системи.")) }
+            if selected(login) { toggle_login(service, lang) }
+            if selected(settings) || show_settings {
+                show_settings = false
+                let state = read_settings(exe, home, false)
+                state.busy = busy
+                state.available = available
+                let result = editor(app, exe, resources, target, mut state, mut worker, .Some(tray))
+                busy = state.busy
+                available = state.available
+                lang = state.lang.clone()
+                if result == .Quit { worker.abort(); return 0 }
+                if result == .Connect {
+                    // Stop the old connection before writing a new identity.
+                    worker.abort()
+                    save("AllowFullAccess", "no")
+                    if !pair(app, exe, target, mut state) {
+                        if setup(app, exe, resources, target, mut state, mut watch) == .Quit { return 0 }
+                    }
+                    full = pref("AllowFullAccess") == "yes"
+                    break
+                }
+                if result == .Restart {
+                    full = state.full
+                    show_settings = true
+                    worker.abort()
+                    break
+                }
             }
             if selected(access) {
                 if !full && !authorize(app, target, lang) { continue }
@@ -181,7 +213,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, Cocoa } {
+    provide { std.sys.Host, std.os.Libc, Cocoa, ui.WindowHost } {
         let pool = Cocoa.new_obj(Cocoa.pool_class())
         defer Cocoa.drain(pool)
         let app = Cocoa.app(Cocoa.app_class())

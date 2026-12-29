@@ -1,25 +1,7 @@
 namespace status
 
 fn ensure_codex(app: Obj, exe: str, lang: str) -> bool needs { Cocoa, std.sys.Process } {
-    if invoke(exe, "check") { return true }
-    Cocoa.activate(app, true)
-    let alert = Cocoa.new_obj(Cocoa.alerts())
-    defer Cocoa.release(alert)
-    Cocoa.title(alert, ns(tr(lang, "Install or update Codex CLI?", "Установить или обновить Codex CLI?", "Установити чи оновити Codex CLI?")))
-    Cocoa.detail(alert, ns(tr(lang,
-        "AI KaRiLaA needs a recent Codex CLI for the sandbox. Run OpenAI’s installer from chatgpt.com for your account? It may also update your command search path.",
-        "Для песочницы нужен актуальный Codex CLI. Запустить установщик OpenAI с chatgpt.com для вашей учётной записи? Он может обновить переменную PATH.",
-        "Для пісочниці потрібен актуальний Codex CLI. Запустити інсталятор OpenAI з chatgpt.com для вашого облікового запису? Він може оновити змінну PATH.")))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Install or update", "Установить или обновить", "Установити чи оновити")))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
-    if Cocoa.modal(alert) != 1000 { return false }
-    if progress(app, exe, "install-codex", tr(lang, "Installing Codex…", "Установка Codex…", "Установлення Codex…"))
-        && invoke(exe, "check") { return true }
-    notify(tr(lang,
-        "Couldn’t verify Codex CLI. Check your connection and try again. The client requires Codex CLI 0.177.1 or later with exec-server.",
-        "Не удалось проверить Codex CLI. Проверьте подключение и повторите попытку. Нужен Codex CLI 0.177.1 или новее с exec-server.",
-        "Не вдалося перевірити Codex CLI. Перевірте підключення й повторіть спробу. Потрібен Codex CLI 0.177.1 або новіший з exec-server."))
-    false
+    invoke(exe, "check") || codex_update(app, exe, lang)
 }
 
 fn computer_name(host: str) -> str {
@@ -126,102 +108,32 @@ fn verify_setup() -> bool {
     true
 }
 
-fn setup(app: Obj, exe: str, target: Obj, home: str) -> bool
+/// The worker has already stopped for site changes. A failed re-pair leaves
+/// the old pairing intact, with Full access off even if the user cancels.
+fn pair(app: Obj, exe: str, target: Obj, mut s: panel.State) -> bool
     needs { Cocoa, std.sys.Process, std.sys.Env, std.os.Libc } {
-    Cocoa.activate(app, true)
-    let website = "https://aitg.karilaa.dev"
-    let path = "$home/Documents/AI KaRiLaA"
-    let pairing = ""
-    let manual = false
-    let request_full = false
-    let defaults = try { std.sys.Process.run(command(exe, "setup-defaults"))?.stdout } catch { _ => "" }
-    previous_settings(defaults, mut website, mut path)
-    // Read the kernel's local name without asking Foundation to resolve this host.
+    let site = s.site.trim()
+    let folder = s.folder.trim()
+    let lang = s.lang
     let computer = computer_name(try { std.sys.Env.hostname()? } catch { _ => "" })
-    loop {
-        let lang = language()
-        let alert = Cocoa.new_obj(Cocoa.alerts())
-        defer Cocoa.release(alert)
-        Cocoa.title(alert, ns(tr(lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA")))
-        let instructions = if manual {
-            tr(lang, "Paste the one-time code from Settings → Computers.",
-                "Вставьте одноразовый код из раздела «Настройки → Компьютеры».",
-                "Вставте одноразовий код із розділу «Налаштування → Комп’ютери».")
-        } else {
-            tr(lang, "Open the website and approve this Mac in your browser. No code is needed.",
-                "Откройте сайт и подтвердите подключение этого Mac в браузере. Код не нужен.",
-                "Відкрийте сайт і підтвердьте підключення цього Mac у браузері. Код не потрібен.")
-        }
-        let warning = tr(lang,
-            "While active, this app lets the website and potentially its owner run commands and access files. Only pair with a site you trust. Auto uses the Codex sandbox.",
-            "Пока клиент работает, сайт и, возможно, его владелец смогут выполнять команды и получать доступ к файлам. Подключайтесь только к доверенному сайту. «Авто» использует песочницу Codex.",
-            "Поки клієнт працює, сайт і, можливо, його власник зможуть виконувати команди й отримувати доступ до файлів. Довіряйте лише перевіреному сайту. «Авто» використовує пісочницю Codex.")
-        Cocoa.detail(alert, ns("$instructions\n\n$warning"))
-        let height = if manual { 208.0 } else { 150.0 }
-        let form = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.views()), Rect { x: 0.0, y: 0.0, width: 400.0, height }))
-        let url = input(form, tr(lang, "Website", "Сайт", "Сайт"), height - 54.0, false)
-        let code: Option<Obj> = .None
-        if manual {
-            let field = input(form, tr(lang, "One-time K2 code", "Одноразовый код K2", "Одноразовий код K2"), 96.0, true)
-            Cocoa.set_text(field, ns(pairing))
-            code = .Some(field)
-        }
-        let folder = input(form, tr(lang, "Default folder", "Папка по умолчанию", "Типова папка"), 38.0, false)
-        Cocoa.set_text(url, ns(website))
-        Cocoa.set_text(folder, ns(path))
-        let full = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.buttons()), Rect { x: 0.0, y: 0.0, width: 400.0, height: 25.0 }))
-        Cocoa.button_type(full, 3)
-        Cocoa.caption(full, ns(full_title(lang)))
-        Cocoa.check(full, if request_full { 1 } else { 0 })
-        Cocoa.add(form, full)
-        Cocoa.accessory(alert, form)
-        if manual {
-            let _ = Cocoa.button(alert, ns(tr(lang, "Connect with code", "Подключить по коду", "Підключити за кодом")))
-            let _ = Cocoa.button(alert, ns(tr(lang, "Use browser…", "Через браузер…", "Через браузер…")))
-        } else {
-            let _ = Cocoa.button(alert, ns(tr(lang, "Open website", "Открыть сайт", "Відкрити сайт")))
-            let _ = Cocoa.button(alert, ns(tr(lang, "Use a code…", "Ввести код…", "Ввести код…")))
-        }
-        let _ = Cocoa.button(alert, ns(tr(lang, "Choose folder…", "Выбрать папку…", "Вибрати папку…")))
-        let _ = Cocoa.button(alert, ns(tr(lang, "Language…", "Язык…", "Мова…")))
-        let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
-        let response = Cocoa.modal(alert)
-        if response < 1000 || response > 1003 { return false }
-        website = string(Cocoa.text(url))
-        if code is .Some(field) {
-            pairing = string(Cocoa.text(field))
-            Cocoa.set_text(field, ns(""))
-        }
-        path = string(Cocoa.text(folder))
-        request_full = Cocoa.state(full) == 1
-        if response == 1001 { manual = !manual; pairing = ""; continue }
-        if response == 1003 { choose_language(); continue }
-        if response == 1002 {
-            let panel = Cocoa.panel(Cocoa.panels())
-            Cocoa.dirs(panel, true)
-            Cocoa.files(panel, false)
-            Cocoa.create(panel, true)
-            if Cocoa.modal(panel) == 1 && Cocoa.url(panel) is .Some(chosen) { path = string(Cocoa.path(chosen)) }
-            continue
-        }
-        if website.is_empty() || website.contains("\n") || website.contains("\r") { notify(setup_error(lang, 44)); continue }
-        if !path.starts_with("/") || path.contains("\n") || path.contains("\r") { notify(setup_error(lang, 46)); continue }
-        let data = setup_input(website, pairing, computer, path, manual)
-        if data.is_empty() { notify(setup_error(lang, 45)); continue }
-        let allow = request_full
-        request_full = false
-        if allow && !authorize(app, target, lang) { continue }
-        let label = if manual { tr(lang, "Connecting…", "Подключение…", "Підключення…") }
-            else { tr(lang, "Approve this Mac in your browser…", "Подтвердите подключение в браузере…", "Підтвердьте підключення в браузері…") }
-        let status = progress_code(app, exe, "setup", label, data, .Some(target))
-        if status == 0 {
-            save("AllowFullAccess", if allow { "yes" } else { "no" })
-            return true
-        }
-        Cocoa.activate(app, true)
-        if status == 130 { manual = true; pairing = ""; continue }
-        if status >= 52 && status <= 55 { manual = true }
-        if status == 45 || status == 48 || status == 49 || status == 50 { pairing = "" }
-        notify(setup_error(lang, status))
+    if site.is_empty() || site.contains("\n") || site.contains("\r") { notify(setup_error(lang, 44)); return false }
+    if !folder.starts_with("/") || folder.contains("\n") || folder.contains("\r") { notify(setup_error(lang, 46)); return false }
+    let data = setup_input(site, s.code, computer, folder, s.manual)
+    if data.is_empty() { notify(setup_error(lang, 45)); return false }
+    if !ensure_codex(app, exe, lang) { return false }
+    let allow = s.request_full
+    s.request_full = false
+    if allow && !authorize(app, target, lang) { return false }
+    s.code = ""
+    let label = if s.manual { tr(lang, "Connecting…", "Подключение…", "Підключення…") }
+        else { tr(lang, "Approve this Mac in your browser…", "Подтвердите подключение в браузере…", "Підтвердьте підключення в браузері…") }
+    let result = progress_code(app, exe, "setup", label, data, .Some(target))
+    if result == 0 {
+        save("AllowFullAccess", if allow { "yes" } else { "no" })
+        return true
     }
+    Cocoa.activate(app, true)
+    if result == 130 || (result >= 52 && result <= 55) { s.manual = true }
+    if result != 130 { notify(setup_error(lang, result)) }
+    false
 }

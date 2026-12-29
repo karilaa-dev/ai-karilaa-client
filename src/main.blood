@@ -79,6 +79,11 @@ pub fn main() -> u8 {
             return 42
         }
         try { std.sys.Fs.make_dir_all(home)? } catch { _ => return 1 }
+        if args.len() == 1 && (args[0] == "settings-local" || args[0] == "settings") {
+            let report = settings_report(home, args[0] == "settings")
+            try { std.sys.Stdio.write_out(report)? } catch { _ => return 1 }
+            return 0
+        }
         if args.len() == 1 && args[0] == "updates" {
             loop {
                 let event: [u8; 1] = [if check_update().is_some() { 49 } else { 48 }]

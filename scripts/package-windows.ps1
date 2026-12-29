@@ -86,13 +86,13 @@ function New-ClientStage {
     Write-ClientIcon -Path $icon
     Copy-Item $icon "$files\logo.ico"
     Write-ClientIcon -Path "$files\logo-busy.ico" -Busy
-    Push-Location "$root\platform\windows"
+    Push-Location "$root\platform"
     try {
-        blood pkg fetch
+        blood --frozen pkg fetch
         if ($LASTEXITCODE) { throw 'Windows UI dependencies failed' }
-        blood load .
+        blood --frozen load .
         if ($LASTEXITCODE) { throw 'Windows UI loading failed' }
-        blood build --release -o "$files\AI KaRiLaA.exe"
+        blood --frozen build tray.main --release -o "$files\AI KaRiLaA.exe"
         if ($LASTEXITCODE) { throw 'Windows tray build failed' }
     } finally {
         Pop-Location

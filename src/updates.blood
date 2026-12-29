@@ -41,18 +41,53 @@ fn download_cmd(url: str) -> std.sys.Command needs { std.sys.Env } {
     cmd
 }
 
-fn check_update() -> Option<Update> needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn latest_release(repo: str) -> str needs { std.sys.Process, std.sys.Env } {
     try {
-        let dir = std.path.parent_in(std.path.host_flavor(), std.os.self_path()?)?
-        let version = std.sys.Fs.read_text(join(dir, "VERSION"))?.trim()
-        let cmd = download_cmd("https://api.github.com/repos/$REPO/releases/latest")
+        let cmd = download_cmd("https://api.github.com/repos/$repo/releases/latest")
         cmd.args.push("--max-filesize")
         cmd.args.push("1048576")
-        cmd.timeout_ns = 20000000000
-        let meta = std.sys.Process.run(cmd)?.stdout
-        let asset = if windows() { "ai-karilaa-windows-x64-setup.exe" } else { "ai-karilaa-macos-arm64.dmg" }
-        release(meta, version, asset)
-    } catch { _ => .None }
+        cmd.timeout_ns = 7000000000
+        std.sys.Process.run(cmd)?.stdout
+    } catch { _ => "" }
+}
+
+fn check_update() -> Option<Update> needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let version = client_version()
+    if version == "0.0.0" { return .None }
+    let asset = if windows() { "ai-karilaa-windows-x64-setup.exe" } else { "ai-karilaa-macos-arm64.dmg" }
+    release(latest_release(REPO), version, asset)
+}
+
+fn newer_codex(json: str, installed: str) -> bool {
+    try {
+        let meta = std.json.Value.parse(json)?
+        if (meta.get("draft")?.as_bool() ?? true) || (meta.get("prerelease")?.as_bool() ?? true) { return false }
+        let tag = field_str(meta, "tag_name")
+        if !tag.starts_with("rust-v") { return false }
+        (version_number(tag[6..tag.len()]) ?? 0) > (version_number(installed) ?? 0)
+    } catch { _ => false }
+}
+
+// The tray receives only display versions and action flags. The local
+// snapshot never waits for network, even if the computer is offline.
+fn settings_report(home: str, online: bool) -> str needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let client = client_version()
+    let codex = codex_version(home)
+    let update = if online && check_update().is_some() { "1" } else { "0" }
+    let managed = !std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some()
+    let install = if managed && (!supported_codex("codex-cli $codex") ||
+        (online && newer_codex(latest_release("openai/codex"), codex))) { "1" } else { "0" }
+    "$client\n$codex\n$update\n$install\n"
+}
+
+test "settings offers only stable Codex upgrades" {
+    let meta = "{\"tag_name\":\"rust-v0.180.0\",\"draft\":false,\"prerelease\":false}"
+    assert newer_codex(meta, "0.177.1")
+    assert !newer_codex(meta, "0.180.0")
+    assert !newer_codex(meta, "1.0.0")
+    assert !newer_codex(meta.replace("false", "true"), "0.177.1")
+    assert !newer_codex(meta.replace("180.0", "180.0-beta"), "0.177.1")
+    assert !newer_codex("", "0.177.1")
 }
 
 fn verified_download(update: Update, dest: str) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {

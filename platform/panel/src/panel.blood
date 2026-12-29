@@ -1,0 +1,126 @@
+namespace panel
+
+@derive(Copy, Eq)
+pub enum Action {
+    None
+    Cancel
+    Browse
+    Connect
+    Full
+    Login
+    Update
+    Codex
+    Refresh
+    Language
+}
+
+enum Msg {
+    Website(str)
+    Folder(str)
+    Paste
+    Manual
+    Browse
+    Connect
+    Full
+    Cancel
+    Login
+    Update
+    Codex
+    Refresh
+    Language(u64)
+    Appearance
+    Page(u8)
+}
+
+pub struct State {
+    pub lang: str = "en"
+    pub site: str = ""
+    pub folder: str = ""
+    pub current_folder: str = ""
+    pub current_site: str = ""
+    pub code: str = ""
+    pub manual: bool = false
+    pub full: bool = false
+    pub pairing: bool = false
+    pub busy: bool = false
+    pub login: bool = false
+    pub dark: bool = true
+    pub available: bool = false
+    pub codex_update: bool = false
+    pub client_version: str = ""
+    pub codex_version: str = ""
+    pub checking: bool = false
+    pub action: Action = .None
+    pub page: u8 = 0
+    pub progress: str = ""
+    pub request_full: bool = false
+    pub failed_paste: bool = false
+    paste: bool = false
+}
+
+fn tr(lang: str, en: str, ru: str, uk: str) -> str {
+    if lang.starts_with("ru") { ru.clone() } else if lang.starts_with("uk") { uk.clone() } else { en.clone() }
+}
+
+fn theme(s: State) -> ui.tokens.Theme { if s.dark { .Dark } else { .Light } }
+
+/// Only the four public version/status lines enter the view. Never show the
+/// worker's raw output or read its credentials or connection file here.
+pub fn details(mut s: State, raw: str) {
+    let fields = raw.lines()
+    if fields.len() != 4 || fields[0].is_empty() || fields[0].len() > 48 || fields[1].len() > 48 { return }
+    if (fields[2] != "0" && fields[2] != "1") || (fields[3] != "0" && fields[3] != "1") { return }
+    s.client_version = fields[0].clone()
+    s.codex_version = fields[1].clone()
+    s.available = fields[2] == "1"
+    s.codex_update = fields[3] == "1"
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.action != .None { return move cmds }
+    if !s.progress.is_empty() && !(msg is .Cancel) { return move cmds }
+    match move msg {
+        .Page(p) => { s.page = p; s.code = ""; s.failed_paste = false; s.request_full = false }
+        .Language(ix) => {
+            s.lang = if ix == 1 { "ru" } else if ix == 2 { "uk" } else { "en" }
+            s.action = .Language
+        }
+        .Appearance => s.dark = !s.dark
+        .Website(site) => {
+            s.site = move site
+            s.code = ""
+            s.failed_paste = false
+            s.request_full = false
+        }
+        .Folder(folder) => s.folder = move folder
+        .Paste => s.paste = s.manual
+        .Manual => {
+            s.manual = !s.manual
+            s.code = ""
+            s.failed_paste = false
+        }
+        .Full => {
+            if s.pairing || s.page == 1 { s.request_full = !s.request_full }
+            else if !s.busy || s.full { s.action = .Full }
+        }
+        .Login => s.action = .Login
+        .Cancel => s.action = .Cancel
+        .Browse => s.action = .Browse
+        .Refresh => if !s.checking { s.action = .Refresh }
+        .Connect => if !s.busy && (!s.manual || !s.code.is_empty()) { s.action = .Connect }
+        .Codex => if !s.busy && (s.codex_update || s.codex_version.is_empty()) { s.action = .Codex }
+        .Update => if !s.busy && s.available { s.action = .Update }
+    }
+    move cmds
+}
+
+fn pasted(mut s: State, text: str) {
+    let value = text.trim()
+    if value.starts_with("K2.") && value.len() <= 4096 && !value.contains("\n") && !value.contains("\r") {
+        s.code = move value
+        s.failed_paste = false
+    } else {
+        s.code = ""
+        s.failed_paste = true
+    }
+}

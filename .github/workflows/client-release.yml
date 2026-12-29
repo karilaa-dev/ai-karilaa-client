@@ -188,7 +188,9 @@ jobs:
 
           **Use a code** is available in setup if you cannot use a browser on the computer. Copy the full K2 code from Settings → Computers on the same website. Legacy pairing and bearer-token connections have been removed. Use a website running the updated server.
 
-          On macOS the progress window now has a spinner and Cancel button. If you are stuck in setup, quit the existing app and replace it with this build.
+          **New desktop settings.** Open **Settings** from the Mac menu bar or Windows tray. Check the client and Codex versions, install updates, change startup and access preferences, or pair with a different website. Setup and Settings use Blood UI.
+
+          **Run multiple chats on one computer.** Each chat keeps its own folder and permission mode. Choose **Default** for separate folders. Two chats pointed at the same folder can edit the same files. Concurrent resume fixes require the updated server.
 
           In **Settings → Computers**, check installed versions and request client or Codex updates while the computer is idle.
 

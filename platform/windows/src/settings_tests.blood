@@ -1,0 +1,22 @@
+namespace tray
+
+test "Windows settings keep local permissions explicit and round-trip the tray flags" {
+    assert !preferences("", "en").full
+    assert !preferences("login nofull", "ru").full
+    assert !preferences("full broken", "uk").full
+    for login in [false, true] {
+        for full in [false, true] {
+            for dark in [false, true] {
+                let saved = flags(panel.State { login, full, dark })
+                let s = preferences(saved, "uk")
+                assert s.login == login && s.full == full && s.dark == dark && s.lang == "uk"
+            }
+        }
+    }
+}
+
+test "Windows setup rejects extra worker input lines" {
+    assert single_line("C:\\Users\\Test\\Documents\\AI KaRiLaA")
+    assert !single_line("https://example.org\nK2.test")
+    assert !single_line("name\rother")
+}

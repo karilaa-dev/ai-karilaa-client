@@ -46,6 +46,14 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
         env:
           BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/cli-test-cache
+      - name: Exercise the shared Blood UI without a display
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        working-directory: platform
+        shell: bash
+        run: |
+          blood --frozen pkg fetch
+          blood --frozen load .
+          blood --frozen test panel
       - name: Build the Windows installer and tray
         if: runner.os == 'Windows'
         run: ./scripts/package-windows.ps1

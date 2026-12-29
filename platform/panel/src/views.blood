@@ -1,0 +1,203 @@
+namespace panel
+
+@derive(Copy)
+struct Palette {
+    bg: ui.Color, card: ui.Color, line: ui.Color, ink: ui.Color, muted: ui.Color,
+    accent: ui.Color, warning: ui.Color, side: ui.Color, selected: ui.Color
+}
+
+fn rgb(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn palette(s: State) -> Palette {
+    if s.dark {
+        Palette {
+            bg: rgb(0x131313), card: rgb(0x232323), line: rgb(0x353535),
+            ink: rgb(0xf8f8f8), muted: rgb(0xb3b3b6), accent: rgb(0x439aff),
+            warning: rgb(0xffac43), side: rgb(0x202021), selected: rgb(0x4c4c4f)
+        }
+    } else {
+        Palette {
+            bg: rgb(0xf5f5f7), card: rgb(0xffffff), line: rgb(0xdedee1),
+            ink: rgb(0x171719), muted: rgb(0x616167), accent: rgb(0x0065cd),
+            warning: rgb(0x944700), side: rgb(0xeaeaec), selected: rgb(0xd0d0d4)
+        }
+    }
+}
+
+fn navigation(s: State, mut v: ui.View<Msg>, page: u8, symbol: str, color: u32, label: str) {
+    let p = palette(s)
+    let picked = s.page == page
+    let tile = v.style(ui.Style {
+        radius: 7.0, pad: ui.Insets.xy(9.0, 6.0),
+        bg: .Some(if picked { p.selected } else { ui.Color.clear() }),
+        hover_bg: .Some(if picked { p.selected } else { p.ink.with_alpha(0.06) }),
+        pressed_bg: .Some(p.ink.with_alpha(0.18)),
+    })
+    let swatch = v.style(ui.Style { bg: .Some(rgb(color)), radius: 5.0 })
+    let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    v.row_ix(page.to_u64(), ui.Box { gap: 9.0, style: tile, align: .Center }) { mut v =>
+        v.on_click(.Page(page))
+        v.row("swatch", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: swatch, align: .Center, justify: .Center }) { mut v =>
+            v.icon("glyph", symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { tint: .Color(rgb(0xffffff)) })
+        }
+        v.text("label", label, text)
+        if page == 2 && (s.available || s.codex_update) {
+            v.space()
+            let dot = v.style(ui.Style { corners: .Circle, bg: .Some(p.accent) })
+            v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: dot })
+        }
+    }
+}
+
+fn sidebar(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    let side = v.style(ui.Style { bg: .Some(p.side), pad: ui.Insets.xy(10.0, 20.0) })
+    let label = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+    let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    v.col("sidebar", ui.Box { w: .Fixed(206.0), h: .Fill, style: side, gap: 3.0 }) { mut v =>
+        v.col("brand", ui.Box { pad: ui.Insets.xy(10.0, 9.0), gap: 5.0 }) { mut v =>
+            v.text("name", "AI KaRiLaA", title)
+            if !s.client_version.is_empty() { v.text("version", s.client_version, label) }
+        }
+        v.spacer("top", .Fill, .Fixed(12.0))
+        if !s.pairing {
+            navigation(s, mut v, 0, "gearshape.fill", 0x787984, tr(s.lang, "General", "Основные", "Основні"))
+        }
+        navigation(s, mut v, 1, "link", 0x1478df, tr(s.lang, "Connection", "Подключение", "Підключення"))
+        navigation(s, mut v, 2, "square.and.arrow.down", 0x36a063, tr(s.lang, "Updates", "Обновления", "Оновлення"))
+        v.spacer("flex", .Fill, .Fill)
+        v.col("language", ui.Box { pad: ui.Insets.xy(6.0, 0.0), gap: 10.0 }) { mut v =>
+            if s.busy {
+                let activity = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+                v.text("busy", tr(s.lang, "In use by a chat", "Выполняется запрос", "Виконується запит"), activity)
+            }
+            v.text("label", tr(s.lang, "Language", "Язык", "Мова"), label)
+            let index: u64 = if s.lang.starts_with("ru") { 1 } else if s.lang.starts_with("uk") { 2 } else { 0 }
+            ui.kit.segments(mut v, "language", ["EN", "РУС", "УКР"], index, 174.0, theme(s)) { ix => Msg.Language(ix) }
+        }
+    }
+}
+
+fn line(s: State, mut v: ui.View<Msg>, key: str) {
+    let rule = v.style(ui.Style { bg: .Some(palette(s).line) })
+    v.row(key, ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: rule })
+    }
+}
+
+fn settings_card(s: State, mut v: ui.View<Msg>) -> ui.StyleId {
+    let p = palette(s)
+    v.style(ui.Style { radius: 12.0, corners: .Squircle, bg: .Some(p.card), border: .Some(p.line), border_w: 1.0 })
+}
+
+fn heading(s: State, mut v: ui.View<Msg>, text: str) {
+    let title = v.style(ui.Style { color: .Some(palette(s).ink), font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    v.text("title", text, title)
+}
+
+fn section(s: State, mut v: ui.View<Msg>, key: str, text: str) {
+    let title = v.style(ui.Style { color: .Some(palette(s).ink), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD),
+        pad: ui.Insets { top: 7.0 } })
+    v.text(key, text, title)
+}
+
+fn general(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let card = settings_card(s, mut v)
+    let t = theme(s)
+    heading(s, mut v, tr(s.lang, "General", "Основные", "Основні"))
+    v.col("preferences", ui.Box { style: card }) { mut v =>
+        ui.kit.switch(mut v, "login", tr(s.lang, "Open AI KaRiLaA at login", "Открывать AI KaRiLaA при входе", "Відкривати AI KaRiLaA під час входу"), s.login, .Login, t)
+        line(s, mut v, "theme-line")
+        ui.kit.switch(mut v, "theme", tr(s.lang, "Dark appearance", "Тёмная тема", "Темна тема"), s.dark, .Appearance, t)
+    }
+    section(s, mut v, "connection", tr(s.lang, "Connection", "Подключение", "Підключення"))
+    v.col("paths", ui.Box { style: card }) { mut v =>
+        v.row("site", ui.Box { pad: ui.Insets.xy(16.0, 12.0), gap: 12.0, align: .Center }) { mut v =>
+            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("url", s.current_site, title)
+                v.text("folder", s.current_folder, note)
+            }
+            ui.kit.button(mut v, "change", tr(s.lang, "Change…", "Изменить…", "Змінити…"), ui.kit.ButtonStyle {}, t, .Page(1))
+        }
+    }
+    section(s, mut v, "permissions", tr(s.lang, "Access", "Доступ", "Доступ"))
+    v.col("access", ui.Box { style: card }) { mut v =>
+        ui.kit.switch(mut v, "full", tr(s.lang, "Allow Full access mode", "Разрешить полный доступ", "Дозволити повний доступ"), s.full, .Full, t)
+    }
+    let help = if s.busy && !s.full {
+        tr(s.lang, "Wait for active chats to finish before enabling Full access.",
+            "Дождитесь завершения работы в чатах, чтобы включить полный доступ.",
+            "Дочекайтеся завершення роботи в чатах, щоб увімкнути повний доступ.")
+    } else {
+        tr(s.lang, "Auto limits changes to the project. Full access lets chats run commands and change files outside it without asking.",
+            "В режиме «Авто» изменения ограничены папкой проекта. Полный доступ разрешает выполнять команды и менять другие файлы без подтверждения.",
+            "У режимі «Авто» зміни обмежені папкою проєкту. Повний доступ дає змогу виконувати команди та змінювати інші файли без підтвердження.")
+    }
+    v.text_box("help", help, .Fill, .Hug, note)
+}
+
+fn update_row(s: State, mut v: ui.View<Msg>, name: str, version: str, available: bool, move action: Msg) {
+    let p = palette(s)
+    let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) })
+    let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    v.row(name, ui.Box { pad: ui.Insets.xy(16.0, 16.0), gap: 12.0, align: .Center }) { mut v =>
+        v.col("details", ui.Box { gap: 5.0 }) { mut v =>
+            v.text("name", name, title)
+            let label = if !version.is_empty() { version.clone() }
+                else if name == "Codex CLI" { tr(s.lang, "Not installed", "Не установлен", "Не встановлено") }
+                else { tr(s.lang, "Unknown version", "Версия неизвестна", "Версія невідома") }
+            v.text("version", label, note)
+        }
+        let label = if name == "Codex CLI" && version.is_empty() { tr(s.lang, "Install", "Установить", "Установити") }
+            else { tr(s.lang, "Update", "Обновить", "Оновити") }
+        ui.kit.button(mut v, "install", label, ui.kit.ButtonStyle { kind: if available { .Primary } else { .Secondary },
+            disabled: !available || s.busy }, theme(s), move action)
+    }
+}
+
+fn updates(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let card = settings_card(s, mut v)
+    heading(s, mut v, tr(s.lang, "Updates", "Обновления", "Оновлення"))
+    v.col("software", ui.Box { style: card }) { mut v =>
+        update_row(s, mut v, "AI KaRiLaA", s.client_version, s.available, .Update)
+        line(s, mut v, "divider")
+        update_row(s, mut v, "Codex CLI", s.codex_version, s.codex_update || s.codex_version.is_empty(), .Codex)
+    }
+    v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        if s.busy {
+            v.text_box("busy", tr(s.lang, "Updates are paused during a chat.", "Дождитесь завершения работы в чатах.", "Дочекайтеся завершення роботи в чатах."), .Fill, .Hug, note)
+        } else { v.space() }
+        let label = if s.checking { tr(s.lang, "Checking…", "Проверка…", "Перевірка…") }
+            else { tr(s.lang, "Check for updates", "Проверить обновления", "Перевірити оновлення") }
+        ui.kit.button(mut v, "check", label, ui.kit.ButtonStyle { disabled: s.checking }, theme(s), .Refresh)
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    let background = v.style(ui.Style { bg: .Some(p.bg) })
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    if !s.progress.is_empty() {
+        let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+        v.col("progress", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center, style: background }) { mut v =>
+            v.text("message", s.progress, text)
+            ui.kit.button(mut v, "cancel", tr(s.lang, "Cancel", "Отмена", "Скасувати"), ui.kit.ButtonStyle {}, theme(s), .Cancel)
+        }
+        return
+    }
+    v.row("window", ui.Box { h: .Fill, style: background }) { mut v =>
+        sidebar(s, mut v)
+        let separator = v.style(ui.Style { bg: .Some(p.line) })
+        v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: separator })
+        v.scroll("content", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(28.0) }) { mut v =>
+            if s.page == 2 { updates(s, mut v) }
+            else if s.pairing || s.page == 1 { setup(s, mut v) }
+            else { general(s, mut v) }
+        }
+    }
+}
