@@ -1,0 +1,9 @@
+/dist/
+/target/
+/node_modules/
+.blood/
+.DS_Store
+.env
+*.p12
+*.p8
+*.pfx

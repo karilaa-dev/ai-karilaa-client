@@ -1,0 +1,126 @@
+namespace karilaa
+
+@derive(std.Json)
+struct Config { Origin: str, Token: str, Folder: str }
+@derive(std.Json)
+struct Enrollment { name: str, platform: str, defaultFolder: str, code: str }
+@derive(std.Json)
+struct Paired { token: str }
+
+fn windows() -> bool { std.os.target() is .Windows }
+fn platform() -> str {
+    if windows() { "windows" } else if std.os.target() is .MacOs { "macos" } else { "linux" }
+}
+fn join(base: str, tail: str) -> str { std.path.join_in(std.path.host_flavor(), base, tail) }
+
+fn state_dir() -> str needs { std.sys.Env } {
+    let profile = std.sys.Env.var_non_empty("HOME") ?? ""
+    let base = if windows() { std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "" }
+        else if std.os.target() is .MacOs { join(profile, "Library/Application Support") }
+        else { std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? join(profile, ".config") }
+    if !absolute(base, windows()) { return "" }
+    join(base, "AI Karilaa")
+}
+
+fn loopback(origin: str) -> bool {
+    origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
+}
+
+fn valid_origin(origin: str) -> bool {
+    if !origin.starts_with("https://") && !loopback(origin) { return false }
+    let authority = origin.split("://")
+    if authority.len() != 2 { return false }
+    let parts = authority[1].split(":")
+    if parts.len() > 2 || parts[0].is_empty() || parts[0].starts_with(".") { return false }
+    for c in parts[0].chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 46) { return false }
+    }
+    if parts.len() == 2 {
+        let port = try { std.num.parse_u64(parts[1])? } catch { _ => return false }
+        if port == 0 || port > 65535 { return false }
+    }
+    true
+}
+
+fn read_config(home: str) -> Option<Config> needs { std.sys.Fs } {
+    try {
+        let cfg = std.json.decode<Config>(std.sys.Fs.read_text(join(home, "connection.json"))?)?
+        if !valid_origin(cfg.Origin) || cfg.Token.len() != 43 || !absolute(cfg.Folder, windows()) { return .None }
+        .Some(move cfg)
+    } catch { _ => .None }
+}
+
+fn save_private(home: str, name: str, data: str) -> bool needs { std.os.Libc } {
+    let tmp = join(home, ".$name.tmp")
+    try {
+        let fd = std.os.open(tmp, std.os.O_EXCL | std.os.O_CREAT | std.os.O_WRONLY, 384)?
+        let wrote = try { std.os.write_all(fd, data)?; true } catch { _ => false }
+        std.os.close_quiet(move fd)
+        if !wrote { std.os.unlink_quiet(tmp); return false }
+        try { std.os.rename(tmp, join(home, name))?; true } catch { _ => { std.os.unlink_quiet(tmp); false } }
+    } catch { _ => false }
+}
+
+fn enroll(home: str, site: str, name: str, folder: str, code: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, http.Client } {
+    if !valid_origin(site) || !absolute(folder, windows()) || code.len() != 20 || name.is_empty() { return false }
+    try {
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.make_dir_all(folder)?
+        let path = std.os.physical_path(folder)?
+        if !absolute(path, windows()) { return false }
+        let dir = std.os.DirFd.open_dir_nofollow(path)?
+        dir.close_quiet()
+        let body = std.json.encode(Enrollment { name: name.clone(), platform: platform(), defaultFolder: path.clone(), code: code.clone() })
+        let req = http.ClientRequest.post("$site/api/device/pair")
+            .with_json_body(body)
+            .with_timeout(http.ClientTimeout { total_ms: 25000 })
+            .with_max_response_bytes(4096)
+            .with_header("X-Client-Protocol", "1")?
+            .with_header("X-Chat-Request", "1")?
+        let response = http.Client.execute(req)?
+        if response.status != 200 { return false }
+        let reply = response.json<Paired>()?
+        if reply.token.len() != 43 { return false }
+        save_private(home, "connection.json", std.json.encode(Config { Origin: site.clone(), Token: reply.token, Folder: path }))
+    } catch { _ => false }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, http.DnsLookup } {
+        let args = std.os.args()
+        let home = state_dir()
+        if home.is_empty() { return 1 }
+        if args.len() == 1 && args[0] == "setup" {
+            let fields = try { std.sys.Stdio.read_all_bytes(16384)?.to_str()?.lines() } catch { _ => return 1 }
+            if fields.len() != 4 { return 1 }
+            let site = fields[0].trim()
+            let code = fields[1].trim().replace(" ", "").replace("-", "")
+            let local = loopback(site)
+            provide { http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+                if enroll(home, site, fields[2].trim(), fields[3].trim(), code) { return 0 }
+                std.sys.Stdio.eprintln("Pairing failed. Check your website, code and folder.")
+                return 1
+            }
+        }
+        let .Some(cfg) = read_config(home) else { return 42 }
+        if args.len() == 1 && args[0] == "status" { return 0 }
+        if args.len() < 1 || args[0] != "run" || args.len() > 2 { return 1 }
+        if args.len() == 2 && args[1] != "--disable-auto" { return 1 }
+        let delay: i64 = 1
+        loop {
+            if connect(home, cfg, args.len() == 1) { return 42 }
+            std.time.sleep(std.time.seconds(delay))
+            delay = std.num.min(30, delay * 2)
+        }
+    }
+}
+
+test "only HTTPS origins and explicit loopback ports" {
+    assert valid_origin("https://ai.example.org")
+    assert valid_origin("http://127.0.0.1:3005")
+    assert !valid_origin("http://localhost:3000@evil.test")
+    assert !valid_origin("https://example.org/a")
+    assert !valid_origin("https://example.org?x")
+    assert !valid_origin("http://example.org")
+}

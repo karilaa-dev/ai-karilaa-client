@@ -1,0 +1,84 @@
+namespace karilaa
+
+@derive(std.Json)
+struct Request {
+    action: str,
+    id: str = "",
+    session: str = "",
+    mode: str = "",
+    folder: str = "",
+    path: str = "",
+    data: str = "",
+    offset: u64 = 0,
+    limit: u64 = 0,
+    end: bool = false,
+}
+
+fn absolute(folder: str, windows: bool) -> bool {
+    if folder.is_empty() || folder.len() > 4096 || folder.contains("\n") || folder.contains("\r") { return false }
+    let normalized = folder.replace("\\", "/")
+    if windows {
+        if normalized.len() < 4 || normalized.byte(1) != 58 || normalized.byte(2) != 47 { return false }
+        let drive = normalized.byte(0)
+        if !(drive >= 65 && drive <= 90 || drive >= 97 && drive <= 122) { return false }
+    } else if !folder.starts_with("/") || folder == "/" { return false }
+    for part in normalized.split("/") {
+        if part == ".." { return false }
+    }
+    true
+}
+
+fn local_file(path: str) -> bool {
+    if path.len() > 4096 || path.contains("\\") || path.contains(":") { return false }
+    for part in std.text.ascii_lower_str(path).split("/") {
+        if part.is_empty() || part == ".." || part == "." { return false }
+        if part == ".git" || part == ".codex" || part == ".agents" { return false }
+    }
+    true
+}
+
+fn decide(req: Request, enabled: bool, windows: bool, mut sessions: Set<str>) -> str {
+    if req.action == "close" {
+        let _ = sessions.remove(req.session)
+        return "close"
+    }
+    if req.mode != "full" && !(enabled && req.mode == "auto") { return "deny" }
+    if req.action == "prepare" && req.folder.is_empty() { return "create" }
+    if !absolute(req.folder, windows) { return "deny" }
+    match req.action {
+        "prepare" => "select",
+        "open" => {
+            if sessions.len() >= 16 || req.session.len() != 36 || !sessions.insert(req.session.clone()) { return "deny" }
+            "open"
+        },
+        "read" => if local_file(req.path) { "read" } else { "deny" },
+        "write" => if local_file(req.path) { "write" } else { "deny" },
+        _ => "deny",
+    }
+}
+
+test "workspace and file scope" {
+    assert absolute("/home/user/My files", false)
+    assert absolute("C:\\Users\\Name", true)
+    assert !absolute("C:\\", true)
+    assert !absolute("C:relative", true)
+    assert !absolute("/home/../etc", false)
+    assert !local_file("../outside")
+    assert !local_file("source/.git/config")
+    assert !local_file("C:/work")
+    assert local_file(".karilaa-files/thread/file.png")
+}
+
+test "Auto can be locally disabled and sessions cannot be reopened" {
+    let sessions = Set.new<str>()
+    let req = Request { action: "open", session: "00000000-0000-0000-0000-000000000001",
+        mode: "auto", folder: "/tmp/project", path: "" }
+    assert decide(req, false, false, mut sessions) == "deny"
+    assert decide(req, true, false, mut sessions) == "open"
+    assert decide(req, true, false, mut sessions) == "deny"
+    req.action = "close"
+    assert decide(req, false, false, mut sessions) == "close"
+    req.action = "open"
+    req.mode = "full"
+    assert decide(req, false, false, mut sessions) == "open"
+}

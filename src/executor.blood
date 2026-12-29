@@ -1,0 +1,81 @@
+namespace karilaa
+
+struct Executor { id: str, child: std.sys.IoChild, buf: std.bytes.Bytes }
+
+fn executor_command(base: str, cwd: str, sandbox: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(join(base, if windows() { "codex.exe" } else { "codex" }))
+    cmd.cwd = cwd.clone()
+    cmd.args = ["exec-server", "--listen", "stdio"]
+    let env: Vec<str> = []
+    for key in ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TMP", "TEMP", "TMPDIR",
+        "SystemDrive", "SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+        "ProgramFiles", "ProgramData", "PUBLIC", "USERNAME", "HOMEDRIVE", "HOMEPATH", "WINDIR", "PSModulePath"] {
+        if std.sys.Env.var_non_empty(key) is .Some(v) { env.push("$key=$v") }
+    }
+    let path = std.sys.Env.var_non_empty("PATH") ?? ""
+    let sep = if windows() { ";" } else { ":" }
+    let bin = join(base, "codex-path")
+    env.push("PATH=$bin$sep$path")
+    env.push("CODEX_HOME=$sandbox")
+    cmd.env = .Some(move env)
+    cmd
+}
+
+fn start_child(home: str, req: Request, mut children: Vec<Executor>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    try {
+        let base = std.path.parent_in(std.path.host_flavor(), std.os.self_path()?)?
+        let sandbox = join(home, "executor")
+        std.sys.Fs.make_dir_all(sandbox)?
+        let cmd = executor_command(base, req.folder, sandbox)
+        let options = std.sys.SpawnOptions.piped()
+        options.stderr = .Null
+        let child = std.sys.spawn_io(cmd, options)?
+        children.push(Executor { id: req.session.clone(), child, buf: std.bytes.Bytes.new() })
+        true
+    } catch { _ => false }
+}
+
+// Validate the object before it reaches the executor's line-delimited input.
+fn input(mut children: Vec<Executor>, id: str, raw: str) -> bool {
+    for i in 0u64..children.len() {
+        if children[i].id != id { continue }
+        try {
+            let packet = std.json.Value.parse(raw)?.get("packet")?
+            if !packet.is_object() { return false }
+            let line = packet.encode()
+            line.push("\n")
+            children[i].child.write_all(line)?
+            return true
+        } catch { _ => return false }
+    }
+    true
+}
+
+fn output(mut exec: Executor, mut conn: http.WsConn) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    for _ in 0u64..32u64 {
+        let bytes = std.bytes.Bytes.new()
+        let count = try { exec.child.read_stdout_within(mut bytes, 0)? } catch {
+            std.sys.IoError { kind, path: _ } => return kind is .TimedOut,
+        }
+        if count == 0 { return false }
+        let start: u64 = 0
+        for i in 0u64..bytes.len() {
+            if bytes.byte(i) != 10 { continue }
+            exec.buf.push_bytes(bytes.view_of()[start..i])
+            if exec.buf.len() > 16777000 { return false }
+            try {
+                let packet = std.json.Value.parse_bytes(exec.buf.view_of())?
+                if !packet.is_object() { return false }
+                let frame = "{\"id\":\"${exec.id}\",\"packet\":${packet.encode()}}"
+                conn.send_text(frame, http.read_deadline(std.sys.Clock.now(), 15000))?
+            } catch { _ => return false }
+            exec.buf.clear()
+            start = i + 1
+        }
+        exec.buf.push_bytes(bytes.view_of()[start..bytes.len()])
+        if exec.buf.len() > 16777000 { return false }
+    }
+    true
+}

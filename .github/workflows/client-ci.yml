@@ -1,0 +1,47 @@
+name: Desktop client CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/client-setup
+      - name: Build and test the Windows client
+        if: runner.os == 'Windows'
+        run: ./scripts/build-core.ps1 "$env:RUNNER_TEMP/core"
+      - name: Keep the test executable for the Win11 Devbox
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test
+          path: ${{ runner.temp }}/core/ka-client.exe
+          retention-days: 2
+          if-no-files-found: error
+      - name: Build the macOS client
+        if: runner.os == 'macOS'
+        run: ./scripts/build-core.sh "$RUNNER_TEMP/core"
+      - name: Build Linux installer and verify user service
+        if: runner.os == 'Linux'
+        run: |
+          ./scripts/test-platform.sh
+          ./scripts/package-linux.sh
+          tar -tzf dist/*.tar.gz | grep '/core/ka-client$'

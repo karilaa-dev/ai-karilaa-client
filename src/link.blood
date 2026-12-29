@@ -1,0 +1,107 @@
+namespace karilaa
+
+
+fn connect(home: str, cfg: Config, auto: bool) -> bool
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
+    let enabled = auto
+    let headers: Vec<(str, str)> = [("Authorization", "Bearer ${cfg.Token}"), ("X-Client-Protocol", "1")]
+    if windows() {
+        let sandbox = try { std.sys.Fs.read_text(join(home, "sandbox.txt"))?.trim() } catch { _ => "" }
+        if sandbox == "mxc" || sandbox == "elevated" { headers.push(("X-Windows-Sandbox", sandbox)) }
+        else { enabled = false }
+    }
+    if enabled { headers.push(("X-Device-Auto", "1")) }
+    let url = "ws${cfg.Origin[4..cfg.Origin.len()]}/api/device/live"
+    let local = loopback(cfg.Origin)
+    let dial = http.WsDialConfig { allow_private_ips: local, allow_insecure: local, connect_timeout_ms: 20000,
+        client: http.WsClientConfig { max_frame_bytes: 16777216, max_message_bytes: 16777216 } }
+    let conn = try { http.WsConn.connect(url, headers, .None, dial)? } catch {
+        http.WsConnError.Protocol(.BadUpgrade { status, why: _ }) => return status == 401,
+        _ => return false,
+    }
+    let children = Vec.new<Executor>()
+    let files = Vec.new<Upload>()
+    let revoked = serve(home, cfg, enabled, mut conn, mut children, mut files)
+    conn.abort()
+    for executor in move children { executor.child.abort() }
+    for file in move files { let _ = finish_upload(move file, false) }
+    revoked
+}
+
+fn finish(id: str, mut children: Vec<Executor>, mut files: Vec<Upload>) needs { std.sys.Process, std.os.Libc } {
+    for i in 0u64..children.len() {
+        if children[i].id == id {
+            let child = try { children.remove(i)? } catch { _ => return }
+            child.child.abort()
+            break
+        }
+    }
+    for i in 0u64..files.len() {
+        if files[i].id == id {
+            let file = try { files.remove(i)? } catch { _ => return }
+            let _ = finish_upload(move file, false)
+            break
+        }
+    }
+}
+
+fn apply(home: str, cfg: Config, req: Request, action: str, mut children: Vec<Executor>, mut files: Vec<Upload>, mut reply: Reply) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if action == "deny" { return false }
+    if action == "close" {
+        finish(req.session, mut children, mut files)
+        return true
+    }
+    let .Some(folder) = prepare(home, cfg, req) else { return false }
+    match action {
+        "create" => { reply.folder = folder; true },
+        "select" => { reply.folder = folder; true },
+        "open" => start_child(home, req, mut children),
+        "write" => put_chunk(mut files, req),
+        "read" => read_chunk(req, mut reply),
+        _ => false,
+    }
+}
+
+// One loop owns every pipe and WebSocket. Wait for server heartbeats while
+// idle and interleave bounded pipe reads with messages during live turns.
+fn serve(home: str, cfg: Config, enabled: bool, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
+    let sessions = Set.new<str>()
+    let last = std.sys.Clock.now()
+    loop {
+        for i in 0u64..children.len() {
+            if !output(mut children[i], mut conn) { return false }
+        }
+        let now = std.sys.Clock.now()
+        if now > http.read_deadline(last, 65000) { return false }
+        let until = http.read_deadline(now, if children.is_empty() { 25000 } else { 10 })
+        let event = try { conn.next_event(until)? } catch {
+            http.WsConnError.Transport(.Timeout {}) => continue,
+            _ => return false,
+        }
+        let .Some(ev) = move event else { return false }
+        last = std.sys.Clock.now()
+        match move ev {
+            .Closed(.Clean(.Status { code, reason: _ })) => return code == 4001,
+            .Closed(_) => return false,
+            .Message(.Binary(_)) => return false,
+            .Message(.Text(raw)) => {
+                let req = try { std.json.decode<Request>(raw)? } catch { _ => return false }
+                if !valid_id(req.id) || (!req.session.is_empty() && !valid_id(req.session)) { return false }
+                if req.action == "packet" {
+                    if !input(mut children, req.id, raw) { return false }
+                    continue
+                }
+                let action = decide(req, enabled, windows(), mut sessions)
+                let reply = Reply { id: req.id.clone() }
+                let ok = apply(home, cfg, req, action, mut children, mut files, mut reply)
+                if !ok && action == "open" { let _ = sessions.remove(req.session) }
+                reply.ok = ok
+                try { conn.send_text(std.json.encode(reply), http.read_deadline(std.sys.Clock.now(), 15000))? }
+                catch { _ => return false }
+            },
+            _ => (),
+        }
+    }
+}
