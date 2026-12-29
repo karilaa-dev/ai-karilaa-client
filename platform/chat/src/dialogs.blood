@@ -1,0 +1,186 @@
+namespace chat
+
+fn confirm(s: State, mut v: ui.View<Msg>, title: str, tone: Tone, act: Action) {
+    v.row("confirm", ui.Box { gap: 9.0, justify: .End, align: .Center, pad: padding(0.0, 5.0, 0.0, 0.0) }) { mut v =>
+        action(s, mut v, "cancel", tr(s,"Cancel","Отмена","Скасувати"), .Plain, .Do(.Close))
+        if s.progress || s.checking { ui.kit.spinner(mut v, "saving", 18.0, palette(s).accent) }
+        else { action(s, mut v, "accept", title, tone, .Do(act)) }
+    }
+}
+
+fn schedule_form(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let p = palette(s)
+    v.scroll("form", ui.Box { gap: 9.0, h: .Fixed(smaller(405.0, h-187.0)), pad: ui.Insets.xy(2.0, 4.0) }) { mut v =>
+        small(mut v, "a", tr(s,"Chat","Чат","Чат"), p.muted)
+        let t = if s.plan.threadId.is_empty() { tr(s,"Select a chat","Выберите чат","Виберіть чат") }
+            else { thread_name(s, s.plan.threadId) }
+        if s.plan.id.is_empty() { select_box(s, mut v, t, w-6.0, .Show(.ScheduleThread)) }
+        else { single(mut v, "name", t, w-12.0, p.ink, 14.0, ui.FACE_MEDIUM) }
+        small(mut v, "b", tr(s,"Title","Название","Назва"), p.muted)
+        control(s, mut v, "title", .Title, tr(s,"Weekly report","Еженедельный отчёт","Щотижневий звіт"), s.plan.title, 14.0, true)
+        small(mut v, "c", tr(s,"Prompt","Запрос","Запит"), p.muted)
+        control(s, mut v, "prompt", .Prompt, tr(s,"What should the assistant do?","Что нужно сделать?","Що потрібно зробити?"), s.plan.prompt, 14.0, true)
+        let zone = s.clock.zone
+        small(mut v, "d", tr(s,"First run · $zone","Первый запуск · $zone","Перший запуск · $zone"), p.muted)
+        v.row("time", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+            control(s, mut v, "date", .Date, "YYYY-MM-DD HH:MM", s.plan.stamp, 14.0, true)
+            icon_button(s, mut v, "hour", "Clock", tr(s,"In an hour","Через час","За годину"), .Plain, 37.0, .Do(.PickToday))
+        }
+        small(mut v, "e", tr(s,"Repeat every (minutes, 60 or more)","Повторять каждые (минут, от 60)","Повторювати кожні (хвилин, від 60)"), p.muted)
+        control(s, mut v, "interval", .Interval, tr(s,"Once","Один раз","Один раз"), s.interval, 14.0, true)
+    }
+    confirm(s, mut v, tr(s,"Save","Сохранить","Зберегти"), .Blue, .SaveSchedule)
+}
+
+fn schedule_threads(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    v.scroll("list", ui.Box { gap: 3.0, h: .Fixed(smaller(370.0, h-129.0)) }) { mut v =>
+        for i in 0u64..s.threads.items.len() {
+            let t = s.threads.items[i]
+            let title = shorten(mut v, t.title, w-56.0, 14.0, ui.FACE_REGULAR)
+            row_action(s, mut v, "chat-$i", "Message", title, s.plan.threadId == t.id, .Select(.PickThread, i))
+        }
+        if s.threads.nextOffset != 0 {
+            action(s, mut v, "more", tr(s,"Load more","Показать ещё","Показати ще"), .Subtle, .Do(.More))
+        }
+    }
+}
+
+fn sheet_title(s: State) -> str {
+    match s.sheet {
+        .Account | .None | .ThreadMenu => ""
+        .Toys => tr(s, "Toybox", "Приколюхи", "Приколи")
+        .Search => tr(s,"Search chats","Поиск чатов","Пошук чатів")
+        .Zone => tr(s,"Time zone","Часовой пояс","Часовий пояс")
+        .Language => tr(s,"Language","Язык","Мова")
+        .Target => tr(s,"Where to run","Где выполнять запросы","Де виконувати запити")
+        .Connect => tr(s,"Connect this Mac","Подключить этот Mac","Підключити цей Mac")
+        .DeviceMenu => tr(s,"Computer","Компьютер","Комп’ютер")
+        .Rename => tr(s,"Rename computer","Имя компьютера","Ім’я комп’ютера")
+        .Revoke => tr(s,"Disconnect computer?","Отключить компьютер?","Від’єднати комп’ютер?")
+        .FullAccess => tr(s,"Full access","Полный доступ","Повний доступ")
+        .ConfirmUpdate => tr(s,"Install update?","Установить обновление?","Встановити оновлення?")
+        .Schedule => if s.plan.id.is_empty() { tr(s,"Schedule a task","Запланировать задачу","Запланувати завдання") } else { tr(s,"Edit task","Изменить задачу","Змінити завдання") }
+        .ScheduleThread => tr(s,"Choose a chat","Выберите чат","Виберіть чат")
+        .DeleteSchedule => tr(s,"Delete task?","Удалить задачу?","Видалити завдання?")
+        .DeleteNote => tr(s,"Forget this memory?","Забыть воспоминание?","Забути спогад?")
+        .Logout => tr(s,"Sign out?","Выйти из аккаунта?","Вийти з облікового запису?")
+    }
+}
+
+fn dialog_content(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let p = palette(s)
+    match s.sheet {
+        .None => {}
+        .Account => account_menu(s, mut v)
+        .ThreadMenu => thread_menu(s, mut v)
+        .Toys => toys_menu(s, mut v)
+        .Search => search_sheet(s, mut v, w, h)
+        .Zone => zone_sheet(s, mut v, w, h)
+        .Language => language_sheet(s, mut v)
+        .Target => computer_sheet(s, mut v, w, h)
+        .Connect => connect_sheet(s, mut v)
+        .DeviceMenu => device_menu(s, mut v, w)
+        .FullAccess => access_sheet(s, mut v, w)
+        .Rename => {
+            control(s, mut v, "name", .Name, tr(s,"Computer name","Имя компьютера","Ім’я комп’ютера"), s.device_name, 15.0, true)
+            v.on_key(.Enter, ui.Mods {}, .Do(.Rename))
+            confirm(s, mut v, tr(s,"Save","Сохранить","Зберегти"), .Blue, .Rename)
+        }
+        .Revoke => {
+            let name = s.device_name
+            paragraph(mut v, "info", tr(s,"$name will lose access to this account. You'll need to pair it again to reconnect.",
+                "$name потеряет доступ к аккаунту. Для повторного подключения потребуется новая привязка.",
+                "$name втратить доступ до облікового запису. Для повторного підключення потрібна нова прив’язка."), p.muted, 14.0)
+            confirm(s, mut v, tr(s,"Disconnect","Отключить","Від’єднати"), .Danger, .Revoke)
+        }
+        .ConfirmUpdate => {
+            let name = s.device_name
+            let component = if s.option_text == "client" { "AI KaRiLaA" } else { "Codex" }
+            paragraph(mut v, "info", tr(s, "$component will be updated on $name. The connection may briefly drop.",
+                "$component будет обновлён на $name. Соединение может ненадолго прерваться.",
+                "$component буде оновлено на $name. З’єднання може ненадовго перерватися."), p.muted, 14.0)
+            confirm(s, mut v, tr(s,"Update","Обновить","Оновити"), .Blue, .ConfirmUpdate)
+        }
+        .Schedule => schedule_form(s, mut v, w, h)
+        .ScheduleThread => schedule_threads(s, mut v, w, h)
+        .DeleteSchedule => {
+            paragraph(mut v, "name", s.plan.title, p.muted, 15.0)
+            confirm(s, mut v, tr(s,"Delete","Удалить","Видалити"), .Danger, .DeleteSchedule)
+        }
+        .DeleteNote => {
+            for item in s.notes.items {
+                if item.id == s.selected_note {
+                    let text = shorten(mut v, item.text, w * 3.6, 14.0, ui.FACE_REGULAR)
+                    paragraph(mut v, "text", text, p.muted, 14.0)
+                }
+            }
+            confirm(s, mut v, tr(s,"Forget","Забыть","Забути"), .Danger, .Forget)
+        }
+        .Logout => {
+            paragraph(mut v, "info", tr(s, "This signs you out of Chat on this Mac. Your website session and connected computers will stay active.",
+                "Завершится сеанс чата на этом Mac. Сеанс на сайте и подключённые компьютеры останутся активны.",
+                "Завершиться сеанс чату на цьому Mac. Сеанс на сайті й підключені комп’ютери залишаться активними."), p.muted, 14.0)
+            confirm(s, mut v, tr(s,"Sign out","Выйти","Вийти"), .Danger, .Logout)
+        }
+    }
+}
+
+fn modal(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let p = palette(s)
+    let account = s.sheet == .Account
+    let thread = s.sheet == .ThreadMenu
+    let menu = account || thread
+    let shade = if menu { ui.Color.clear() } else if s.dark { rgb(0x000000).with_alpha(0.65) } else { rgb(0xf1f1f1).with_alpha(0.79) }
+    let backdrop = v.style(ui.Style { bg: .Some(shade), overlay: true, blocks_input: true })
+    let inset = if account { padding(7.0, 0.0, 0.0, 63.0) }
+        else if thread { padding(0.0, if narrow(w) || s.folded { 110.0 } else { 62.0 }, 21.0, 0.0) } else { ui.Insets.zero() }
+    let width = smaller(w-24.0, if s.sheet == .Search { 870.0 } else if account { 240.0 } else if thread { 300.0 }
+        else if s.sheet == .Schedule { 490.0 } else if s.sheet == .Language { 365.0 } else { 440.0 })
+    let margin = if menu { 7.0 } else if width < 385.0 { 17.0 } else { 24.0 }
+    let inner = width - margin * 2.0
+    v.row("modal", ui.Box { h: .Fill, style: backdrop, pad: inset,
+        align: if account { .End } else if thread { .Start } else { .Center },
+        justify: if account { .Start } else if thread { .End } else { .Center } }) { mut v =>
+        v.on_click(.Do(.Close))
+        v.key(.Escape, ui.Mods {}, .Do(.Close))
+        let card = v.style(ui.Style { bg: .Some(p.base), border: .Some(p.line), border_w: 1.0, radius: if menu { 9.0 } else { 20.0 },
+            shadow_alpha: 0.14, shadow_blur: 20.0, shadow_dy: 6.0, overlay: true, blocks_input: true })
+        v.col("card", ui.Box { w: .Fixed(width), style: card, pad: ui.Insets.all(margin), gap: 12.0 }) { mut v =>
+            v.on_click(.Do(.Noop))
+            if !menu {
+                v.row("header", ui.Box { gap: 9.0, align: .Center }) { mut v =>
+                    if s.sheet == .Toys { glyph(s, mut v, "Category2", 19.0) }
+                    else if s.sheet == .Search { glyph(s, mut v, "Search", 19.0) }
+                    else if s.sheet == .FullAccess { glyph(s, mut v, "AlertTriangle", 19.0) }
+                    let heading = font(mut v, p.ink, 18.0, ui.FACE_SEMIBOLD)
+                    v.text_box("heading", sheet_title(s), .Fill, .Hug, heading)
+                    icon_button(s, mut v, "close", "X.ink", tr(s,"Close","Закрыть","Закрити"), .Quiet, 27.0, .Do(.Close))
+                }
+            }
+            v.col("body", ui.Box { gap: if menu { 4.0 } else { 13.0 } }) { mut v =>
+                dialog_content(s, mut v, inner, h)
+            }
+            if !s.error.is_empty() {
+                paragraph(mut v, "error", s.error, p.danger, 13.0)
+            }
+        }
+    }
+}
+
+fn toast(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    let failed = !s.error.is_empty()
+    let text = if failed { s.error.clone() } else { s.notice.clone() }
+    let flash = v.style(ui.Style { bg: .Some(p.base), border: .Some(if failed { p.danger } else { p.line }), border_w: 1.0,
+        radius: 16.0, shadow_alpha: 0.15, shadow_dy: 3.0, shadow_blur: 15.0, overlay: true })
+    v.row("notification", ui.Box { h: .Fill, pad: ui.Insets.all(16.0), align: .Start, justify: .Center }) { mut v =>
+        v.row("toast", ui.Box { w: .Fixed(smaller(490.0, w-32.0)), gap: 11.0, pad: ui.Insets.all(13.0), style: flash, align: .Center }) { mut v =>
+            if failed { glyph(s, mut v, "AlertCircle", 20.0) }
+            paragraph(mut v, "text", text, if failed { p.danger } else { p.ink }, 14.0)
+            if s.failure && failed {
+                action(s, mut v, "retry", tr(s,"Retry","Повторить","Повторити"), .Blue, .Do(.Retry))
+            }
+            icon_button(s, mut v, "close", "X", tr(s,"Close","Закрыть","Закрити"), .Quiet, 25.0, .Do(if failed { .ClearError } else { .DismissNotice }))
+        }
+    }
+}

@@ -1,0 +1,136 @@
+namespace chat
+
+fn group_title(s: State, group: u64) -> str {
+    if group == 0 { tr(s, "Today", "Сегодня", "Сьогодні") }
+    else if group == 1 { tr(s, "Yesterday", "Вчера", "Учора") }
+    else if group == 2 { tr(s, "Previous 7 days", "Предыдущие 7 дней", "Попередні 7 днів") }
+    else if group == 3 { tr(s, "Previous 30 days", "Предыдущие 30 дней", "Попередні 30 днів") }
+    else { tr(s, "Older", "Ранее", "Раніше") }
+}
+
+fn thread_row(s: State, mut v: ui.View<Msg>, index: u64, t: Thread) {
+    let p = palette(s)
+    let active = s.page == .Thread && s.current.thread.id == t.id
+    let style = v.style(ui.Style {
+        bg: .Some(if active { p.tint } else { ui.Color.clear() }), hover_bg: .Some(if active { p.tint } else { p.hover }),
+        pressed_bg: .Some(p.ink.with_alpha(0.13)), radius: 11.0
+    })
+    v.col_at("thread", index, ui.Box { h: .Fixed(57.0), gap: 5.0, justify: .Center, pad: ui.Insets.xy(11.0, 0.0), style }) { mut v =>
+        v.on_click(.Select(.Thread, index))
+        v.row("top", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+            let pt = if t.unread { 151.0 } else { 171.0 }
+            let weight = if active || t.unread { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+            single(mut v, "title", t.title, pt, if active { p.link } else { p.ink }, 14.0, weight)
+            spring(mut v)
+            if t.unread { dot(mut v, "unread", p.accent, 7.0) }
+            if !t.activity.state.is_empty() { glyph(s, mut v, "Clock.muted", 13.0) }
+            else { label(mut v, "time", t.stamp, p.muted, 12.0, ui.FACE_REGULAR) }
+        }
+        if !t.preview.is_empty() { single(mut v, "preview", t.preview, 218.0, p.muted, 12.0, ui.FACE_REGULAR) }
+    }
+}
+
+fn avatar(s: State, mut v: ui.View<Msg>, pt: f32) {
+    let p = palette(s)
+    for image in s.pictures {
+        if image.id == "avatar" {
+            v.image("avatar", ui.Size { w: pt, h: pt }, image.texture)
+            return
+        }
+    }
+    let style = fill(mut v, p.tint, pt * 0.5)
+    let name = first_name(s)
+    let pos = 1u64
+    while pos < name.len && !name.is_char_boundary(pos) { pos += 1 }
+    v.row("avatar", ui.Box { w: .Fixed(pt), h: .Fixed(pt), style, align: .Center, justify: .Center }) { mut v =>
+        let initial = if name.is_empty() { "A" } else { name[0..pos].clone() }
+        label(mut v, "letter", initial, p.link, pt * 0.46, ui.FACE_SEMIBOLD)
+    }
+}
+
+fn identity(s: State, mut v: ui.View<Msg>, menu: bool) {
+    let p = palette(s)
+    let style = if menu { tile(mut v, p, s.sheet == .Account, 11.0) } else { ui.StyleId.none() }
+    v.row("identity", ui.Box { h: .Fixed(52.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(8.0, 0.0), style }) { mut v =>
+        if menu { v.on_click(.Show(.Account)) }
+        avatar(s, mut v, 30.0)
+        v.col("details", ui.Box { gap: 3.0 }) { mut v =>
+            let name = if s.session.user.name.is_empty() { first_name(s) } else { s.session.user.name.clone() }
+            single(mut v, "name", name, 158.0, p.ink, 14.0, ui.FACE_MEDIUM)
+            if !s.session.user.username.is_empty() {
+                single(mut v, "handle", "@${s.session.user.username}", 160.0, p.muted, 12.0, ui.FACE_REGULAR)
+            }
+        }
+        if menu { glyph(s, mut v, "Selector", 14.0) }
+    }
+}
+
+fn sidebar(s: State, mut v: ui.View<Msg>, compact: bool) {
+    let p = palette(s)
+    let side = fill(mut v, p.side, 0.0)
+    v.col("sidebar", ui.Box { w: .Fixed(258.0), h: .Fill, style: side }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(70.0), align: .Center, gap: 10.0, pad: padding(18.0, 2.0, 14.0, 0.0) }) { mut v =>
+            brand(s, mut v, 28.0)
+            label(mut v, "name", "AI KaRiLaA", p.ink, 14.0, ui.FACE_SEMIBOLD)
+            spring(mut v)
+            icon_button(s, mut v, "collapse", if compact { "X.ink" } else { "LayoutSidebar" }, tr(s, "Hide sidebar", "Скрыть меню", "Сховати меню"), .Quiet, 32.0, .Do(if compact { .ToggleDrawer } else { .ToggleSide }))
+        }
+        if s.page == .Kashka { toy_sidebar(s, mut v) }
+        else {
+        v.col("tools", ui.Box { gap: 8.0, pad: padding(14.0, 0.0, 14.0, 15.0) }) { mut v =>
+            v.row("quick", ui.Box { gap: 8.0 }) { mut v =>
+                let blue = button_style(mut v, p, .Blue, 20.0)
+                v.row("new", ui.Box { h: .Fixed(40.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(15.0, 0.0), style: blue }) { mut v =>
+                    v.on_click(.Do(.New))
+                    glyph(s, mut v, "Edit", 18.0)
+                    label(mut v, "label", tr(s, "New chat", "Новый чат", "Новий чат"), rgb(0xffffff), 14.0, ui.FACE_MEDIUM)
+                }
+                icon_button(s, mut v, "search", "Search", tr(s, "Search", "Поиск", "Пошук"), .Plain, 40.0, .Show(.Search))
+            }
+            let plain = button_style(mut v, p, .Plain, 20.0)
+            v.row("toys", ui.Box { h: .Fixed(40.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(15.0, 0.0), style: plain }) { mut v =>
+                v.on_click(.Show(.Toys))
+                glyph(s, mut v, "Category2", 18.0)
+                label(mut v, "toys", tr(s, "Toybox", "Приколюхи", "Приколи"), p.ink, 14.0, ui.FACE_REGULAR)
+            }
+        }
+        v.scroll("history", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            let last = 99u64
+            for i in 0u64..s.threads.items.len() {
+                let t = s.threads.items[i]
+                if t.group != last {
+                    v.row_at("heading", i, ui.Box { h: .Fixed(if i == 0 { 39.0 } else { 49.0 }), align: .Center, pad: padding(10.0, 6.0, 0.0, 0.0) }) { mut v =>
+                        label(mut v, "title", group_title(s, t.group), p.muted, 13.0, ui.FACE_MEDIUM)
+                    }
+                    last = t.group
+                }
+                thread_row(s, mut v, i, t)
+            }
+            if s.threads.nextOffset > 0 {
+                button(s, mut v, "more", "", tr(s, "Load more", "Показать ещё", "Показати ще"), .Quiet, .Fill, 38.0, 10.0, .Do(.More))
+            }
+        }
+        line(mut v, "separator", p.line)
+        v.col("footer", ui.Box { h: .Fixed(if compact { 191.0 } else { 179.0 }), gap: if compact { 4.0 } else { 1.0 }, pad: ui.Insets.all(7.0), justify: .Center }) { mut v =>
+            row_action(s, mut v, "schedules", "CalendarClock", tr(s, "Schedules", "Расписание", "Розклад"), s.page == .Schedules, .Go(.Schedules))
+            row_action(s, mut v, "memories", "Brain", tr(s, "Memories", "Воспоминания", "Спогади"), s.page == .Memories, .Go(.Memories))
+            row_action(s, mut v, "settings", "Settings", tr(s, "Settings", "Настройки", "Налаштування"), s.page == .Settings || s.page == .Computers, .Go(.Settings))
+            identity(s, mut v, true)
+        }
+        }
+    }
+}
+
+fn top_bar(s: State, mut v: ui.View<Msg>, compact: bool) {
+    let p = palette(s)
+    v.row("bar", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        icon_button(s, mut v, "menu", "Menu2", tr(s, "Menu", "Меню", "Меню"), .Quiet, 40.0, .Do(if compact { .ToggleDrawer } else { .ToggleSide }))
+        v.row("title", ui.Box { gap: 8.0, justify: .Center, align: .Center }) { mut v =>
+            v.on_click(.Do(.New))
+            brand(s, mut v, 22.0)
+            label(mut v, "brand-name", "AI KaRiLaA", p.ink, 14.0, ui.FACE_SEMIBOLD)
+        }
+        icon_button(s, mut v, "search", "Search", tr(s, "Search", "Поиск", "Пошук"), .Quiet, 40.0, .Show(.Search))
+    }
+    line(mut v, "bar-line", p.line)
+}

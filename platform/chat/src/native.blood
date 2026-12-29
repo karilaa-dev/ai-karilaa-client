@@ -1,0 +1,100 @@
+namespace chat
+
+extern service Native {
+    fn preferences() -> u64 = "chat_native_preferences"
+    fn save(bits: u64) = "chat_native_save"
+    fn activate() = "chat_native_activate"
+    fn select(mut out: [u8]) -> u64 = "chat_native_select"
+    fn record(action: u64) -> u64 = "chat_native_record"
+    fn finish(mut out: [u8]) -> u64 = "chat_native_finish"
+}
+
+fn preferences(s: State) -> u64 {
+    let standard_dark = if s.burgundy { s.saved_dark } else { s.dark }
+    (if standard_dark { 4u64 } else { 0u64 }) + (if s.burgundy { 8u64 } else { 0u64 }) + (if s.folded { 16u64 } else { 0u64 })
+}
+
+fn configure(mut s: State, bits: u64) {
+    s.lang = if (bits & 3) == 1 { "ru" } else if (bits & 3) == 2 { "uk" } else { "en" }
+    s.saved_dark = bits & 4 != 0
+    s.burgundy = bits & 8 != 0
+    s.dark = s.burgundy || s.saved_dark
+    s.folded = bits & 16 != 0
+}
+
+fn selected_path(voice: bool) -> str needs { Native } {
+    let buf = std.buf.filled<u8>(8192, 0u8)
+    let bytes = std.buf.slice_u8_mut(mut buf, 0, 8192)
+    let n = if voice { Native.finish(mut bytes) } else { Native.select(mut bytes) }
+    if n == 0 || n > 8192 { return "" }
+    try { std.text.from_utf8_slice(bytes[0..n])? } catch { _ => "" }
+}
+
+fn microphone(mut s: State, status: u64) {
+    s.waiting_mic = status == 2
+    s.recorded = status == 1
+    s.record_start = s.now_ms
+    if status == 0 {
+        s.error = tr(s, "Allow microphone access in System Settings to record.", "Для записи разрешите доступ к микрофону в настройках macOS.", "Для запису дозвольте доступ до мікрофона в налаштуваннях macOS.")
+    }
+}
+
+fn local_action(mut s: State, mut host: ui.Window) -> bool needs { Native, ui.WindowHost } {
+    let changed = false
+    if !s.clipboard.is_empty() {
+        if host.clipboard_write(s.clipboard) { notify(mut s, tr(s, "Copied", "Скопировано", "Скопійовано")) }
+        s.clipboard = ""
+        changed = true
+    }
+    if s.waiting_mic {
+        let status = Native.record(0)
+        if status != 2 { microphone(mut s, status); changed = true }
+    }
+    let .Some(action) = s.native else { return changed }
+    s.native = .None
+    if action == .File {
+        if s.files.len() >= 10 { s.error = tr(s,"At most 10 files","Не более 10 файлов","Щонайбільше 10 файлів"); return true }
+        let path = selected_path(false)
+        if !path.is_empty() {
+            for prior in s.files { if prior == path { return false } }
+            s.files.push(move path)
+            s.request_id = ""
+        }
+    } else if action == .CancelVoice {
+        let _ = Native.record(2)
+        s.recorded = false
+        s.waiting_mic = false
+    } else if action == .Voice && !busy(s,"transcribe") {
+        if s.recorded {
+            s.recorded = false
+            let path = selected_path(true)
+            if !path.is_empty() { request(mut s, Command { kind: "transcribe", text: move path, thread: s.current.thread.id.clone(), mode: if s.page == .Kashka { "toy" } else { "chat" } }) }
+            else { let _ = Native.record(2) }
+        } else if !s.waiting_mic { microphone(mut s, Native.record(1)) }
+    }
+    true
+}
+
+fn upload(mut s: State, mut host: ui.Window, e: Event) needs { ui.WindowHost } {
+    if e.kind == "image" && e.thread != s.current.thread.id { return }
+    let data = try { std.json.decode<Pixels>(e.payload)? } catch { _ => return }
+    if data.w == 0 || data.h == 0 || data.w > 896 || data.h > 896 { return }
+    let pixels = try { std.enc.base64_decode_vec(data.rgba, .Standard)? } catch { _ => return }
+    if pixels.len() != data.w * data.h * 4 { return }
+    let asset = host.upload_image(pixels.view_of(), data.w, data.h)
+    if asset.is_none() { return }
+    let id = if e.kind == "avatar" { "avatar" } else { e.id.clone() }
+    s.pictures.push(Image { id, texture: asset, width: data.w.to_f32(), height: data.h.to_f32() })
+    if e.kind == "image" && s.follow { s.bottom = true }
+}
+
+fn release_pictures(mut s: State, mut host: ui.Window) needs { ui.WindowHost } {
+    let keep: Vec<Image> = []
+    for image in s.pictures {
+        if image.id == "avatar" && s.session.authenticated { keep.push(image.clone()) }
+        else { host.release_image(image.texture) }
+    }
+    s.pictures = move keep
+    s.requested_images.clear()
+    s.content_update = false
+}

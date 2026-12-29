@@ -1,0 +1,121 @@
+namespace chat
+
+struct Bridge { child: std.sys.IoChild, buffer: std.bytes.Bytes }
+
+fn flush(mut bridge: Bridge, mut s: State) -> bool needs { std.sys.Process } {
+    for cmd in s.outbox {
+        let line = std.json.encode(cmd)
+        line.push("\n")
+        try { bridge.child.write_all(line)? } catch { _ => return false }
+    }
+    s.outbox.clear()
+    true
+}
+
+fn route(mut s: State, mut host: ui.Window, bytes: [u8]) -> bool needs { ui.WindowHost, Native } {
+    let line = try { std.text.from_utf8_slice(bytes)? } catch { _ => return false }
+    let e = try { std.json.decode<Event>(line)? } catch { _ => return false }
+    let .Some(cmd) = take_command(mut s, e) else { return true }
+    if e.kind == "transcribe" { let _ = Native.record(2) }
+    if e.kind == "login" { Native.activate() }
+    if e.status == 200 && (e.kind == "image" || e.kind == "avatar") { upload(mut s, mut host, e) }
+    else { receive(mut s, cmd, e) }
+    true
+}
+
+fn collect(mut bridge: Bridge, mut s: State, mut host: ui.Window, mut scene: ui.Scene<Msg>) -> bool
+    needs { std.sys.Process, ui.WindowHost, Native } {
+    for _ in 0u64..64u64 {
+        let bytes = std.bytes.Bytes.new()
+        let count = try { bridge.child.read_stdout_within(mut bytes, 0)? } catch {
+            std.sys.IoError { kind, path: _ } => return kind is .TimedOut
+        }
+        if count == 0 || bridge.buffer.len() + count > 48000000 { return false }
+        let from = 0u64
+        for i in 0u64..count {
+            if bytes.byte(i) != 10 { continue }
+            bridge.buffer.push_bytes(bytes.view_of()[from..i])
+            if !route(mut s, mut host, bridge.buffer.view_of()) { return false }
+            scene.invalidate()
+            bridge.buffer.clear()
+            from = i + 1
+        }
+        bridge.buffer.push_bytes(bytes.view_of()[from..count])
+    }
+    true
+}
+
+fn composer_key(s: State) -> ui.Id {
+    let panel = ui.key("app").child("window").child("stage").child("panel")
+    let parent = if s.page == .Home { panel.child("home").child("center") } else { panel.child("footer").child("dock") }
+    parent.child("composer").child("input").child("draft")
+}
+
+fn follow_changes(mut s: State, mut scene: ui.Scene<Msg>) {
+    if !s.next_focus.is_empty() {
+        let key = if s.next_focus == "draft" { composer_key(s) }
+            else { ui.key("app").child("modal").child("card").child("body").child(s.next_focus) }
+        if scene.rect_of(key) is .Some(_) { scene.input_with(mut s, .Focus { id: key }, draw, on) }
+        s.next_focus = ""
+    }
+    let scroll = ui.key("app").child("window").child("stage").child("panel").child("messages")
+    if s.sheet != .None || s.drawer { return }
+    let .Some(bounds) = scene.rect_of(scroll) else { return }
+    let .Some(range) = scene.scroll_range_of(scroll) else { return }
+    if s.bottom {
+        s.bottom = false
+        s.follow = true
+        let delta = range.most - scene.scroll_of(scroll)
+        if delta > 0.0 {
+            scene.input_with(mut s, .Wheel { x: bounds.x + bounds.w * 0.5, y: bounds.y + bounds.h * 0.5, dy: delta }, draw, on)
+        }
+    } else { s.follow = range.most - scene.scroll_of(scroll) < 36.0 }
+}
+
+fn run(mut host: ui.Window, mut s: State, dir: str, exe: str) -> u8
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, ui.WindowHost, Native } {
+    let cmd = std.sys.command(exe)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = try { std.sys.spawn_io(cmd, options)? } catch { _ => return 5 }
+    let bridge = Bridge { child, buffer: std.bytes.Bytes.new() }
+    defer bridge.child.abort()
+    defer { let _ = Native.record(2) }
+    let scene = ui.Scene.open<Msg>(2048, 1280.0, 800.0)
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let bits = preferences(s)
+    let dark = s.dark
+    let wine = s.burgundy
+    let thread = ""
+    login_request(mut s, "resume")
+    loop {
+        if !flush(mut bridge, mut s) { return 6 }
+        let alive = {
+            let ev = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+            host.poll_inputs_with(40, mut ev, mut scene, mut s, ui.OutlineText {}, draw, on)
+        }
+        if !alive { return 0 }
+        if tick(mut s, ui.WindowHost.now_ns() / 1000000) { scene.invalidate() }
+        if !collect(mut bridge, mut s, mut host, mut scene) { return 7 }
+        if local_action(mut s, mut host) { scene.invalidate() }
+        if thread != s.current.thread.id || s.content_update {
+            release_pictures(mut s, mut host)
+            thread = s.current.thread.id.clone()
+        }
+        if bits != preferences(s) { bits = preferences(s); Native.save(bits) }
+        if dark != s.dark || wine != s.burgundy {
+            dark = s.dark
+            wine = s.burgundy
+            let _ = host.set_theme(if dark { .Dark } else { .Light })
+            if !load_assets(mut host, mut s, dir) { return 3 }
+            scene.invalidate()
+        }
+        let kind = scene.step_host_with(s, mut host, draw)
+        let active = scene.wants_frame()
+        if !(kind is .Idle) || host.has_pending_submit() || host.needs_active_disarm(active) {
+            let _ = host.present(mut scene, kind, active)
+        }
+        follow_changes(mut s, mut scene)
+    }
+    0
+}

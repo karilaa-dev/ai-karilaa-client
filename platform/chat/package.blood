@@ -1,0 +1,17 @@
+Package {
+    name: "chat"
+    entry: "chat.main"
+    ffi: Ffi {
+        symbols: ["chat_native_*"]
+        macos: Link {
+            c_sources: ["native/macos.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "AVFoundation", "Foundation", "CoreAudio"]
+        }
+        linux: Link { c_sources: ["native/headless.c"] }
+    }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

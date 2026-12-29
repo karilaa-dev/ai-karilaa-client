@@ -1,0 +1,257 @@
+namespace chat
+
+@derive(Copy, Eq)
+enum Page { Login, Home, Thread, Settings, Computers, Memories, Schedules, Kashka }
+@derive(Copy, Eq)
+enum Sheet {
+    None, Account, Search, Toys, Target, Language, Zone, Schedule, ScheduleThread,
+    DeleteSchedule, DeleteNote, Logout, ThreadMenu, Connect, Rename, Revoke, FullAccess,
+    DeviceMenu, ConfirmUpdate
+}
+@derive(Copy, Eq)
+enum Field { Draft, Query, Zone, Title, Prompt, Date, Interval, Folder, Name, Toy }
+@derive(Copy, Eq)
+enum Action {
+    Noop, CancelReply, PreviousResult, NextResult, ToggleSide, ToggleDrawer, Close, Login, CancelLogin, Resume, Logout, Telegram, Website,
+    New, Send, Stop, Retry, More, MoreNotes, MoreMatches, MoreMessages, MoreToys, SearchEnter,
+    Dark, Burgundy, Standard, Streaming, Memory, ChooseZone, DismissZone, ClearZone, Back,
+    Cloud, Connect, AddOther, Rename, Revoke, Full, AcceptFull, SaveTarget,
+    File, Voice, CancelVoice, ClearError, SaveSchedule, DeleteSchedule,
+    NewSchedule, Forget, Fork, Compact, Refresh, ToyNew, ToySend, ToySpeech, Passkeys,
+    ScrollEnd, Language, PickToday, ConfirmUpdate, DismissNotice
+}
+@derive(Copy, Eq)
+enum Item {
+    Thread, Match, Preview, Note, Schedule, Pause, PickThread, OpenScheduled, EditSchedule,
+    DeleteSchedule, Device, DeviceMenu, Zone, Copy, Fork, DropFile, Toy, Expand
+}
+enum Msg {
+    Do(Action)
+    Go(Page)
+    Show(Sheet)
+    Select(Item, u64)
+    Edit(Field, str)
+    Language(str)
+    Link(str)
+    Suggest(str)
+    Answer(u64, str)
+    Pick(u64)
+    Step(bool)
+    Custom(str)
+    Browser(u64, bool)
+    Update(str)
+}
+
+@derive(std.Json)
+struct Command {
+    kind: str, seq: u64 = 0, thread: str = "", id: str = "", text: str = "", extra: str = "",
+    mode: str = "", number: u64 = 0, offset: u64 = 0, enabled: bool = false,
+    files: Vec<str> = [], answers: Vec<str> = []
+}
+@derive(std.Json)
+struct Event { kind: str, seq: u64, thread: str, id: str, status: u64, payload: str }
+@derive(std.Json)
+struct Profile { id: u64 = 0, name: str = "", username: str = "" }
+@derive(std.Json)
+struct Session {
+    authenticated: bool = false, user: Profile = Profile {}, bot: str = "",
+    maxFileBytes: u64 = 0, temporary: bool = false
+}
+@derive(std.Json)
+struct Clock { zone: str = "", now: str = "", hour: u64 = 12, offset: str = "", next: str = "" }
+@derive(std.Json)
+struct Settings {
+    language: str = "en", timeZone: Option<str> = .None, timezoneOffsetMinutes: Option<i64> = .None,
+    streaming: bool = true, memoryEnabled: bool = true
+}
+@derive(std.Json)
+struct Workspace { name: str = "", deviceId: str = "", folder: str = "", mode: str = "" }
+@derive(std.Json)
+struct Activity { state: str = "" }
+@derive(std.Json)
+struct Snippet { messageId: u64 = 0, text: str = "" }
+@derive(std.Json)
+struct Thread {
+    id: str = "", title: str = "", preview: str = "", unread: bool = false, group: u64 = 0, stamp: str = "",
+    device: Workspace = Workspace {}, activity: Activity = Activity {}, lastMessageId: u64 = 0,
+    searchMatch: Snippet = Snippet {}
+}
+@derive(std.Json)
+struct PageOfThreads { items: Vec<Thread> = [], nextOffset: u64 = 0 }
+@derive(std.Json)
+struct Attachment {
+    id: str, name: str, size: u64 = 0, mimeType: str = "", caption: str = "", kind: str = ""
+}
+@derive(std.Json)
+struct Block { kind: str, text: str = "", value: str = "", cells: Vec<str> = [] }
+@derive(std.Json)
+struct Choice { label: str, description: str = "" }
+@derive(std.Json)
+struct Question { title: str, choices: Vec<Choice> = [], multiple: bool = false }
+@derive(std.Json)
+struct QuestionProgress { step: u64 = 0, selected: Vec<Vec<u64>> = [], custom: Vec<str> = [] }
+
+struct Form {
+    message: u64 = 0, question: u64 = 0, items: Vec<Question> = [],
+    step: u64 = 0, chosen: Vec<Vec<u64>> = [], custom: Vec<str> = []
+}
+
+@derive(std.Json)
+struct Message {
+    threadId: str = "", day: str = "", answerable: bool = false, questionProgress: QuestionProgress = QuestionProgress {},
+    id: u64 = 0, role: str, text: str, thinking: str = "", canFork: bool = false, stamp: str = "",
+    questionId: u64 = 0, questionOptions: Vec<str> = [], browserOrigin: str = "", openui: str = "",
+    attachments: Vec<Attachment> = [], blocks: Vec<Block> = [], cards: Vec<Block> = [], tools: Vec<Block> = [], questionItems: Vec<Question> = []
+}
+@derive(std.Json)
+struct Draft { text: str = "", thinking: str = "" }
+@derive(std.Json)
+struct History {
+    thread: Thread = Thread {}, messages: Vec<Message> = [], olderCursor: u64 = 0, draft: Draft = Draft {}, autoLoadMaxBytes: u64 = 0
+}
+@derive(std.Json)
+struct Device {
+    id: str, name: str, online: bool, platform: str, autoEnabled: bool, fullEnabled: bool,
+    defaultFolder: str = "", verified: bool = false, connectionId: str = "", clientVersion: str = "",
+    codexVersion: str = "", clientUpdate: bool = false, codexUpdate: bool = false, busy: bool = false
+}
+@derive(std.Json)
+struct DeviceList { devices: Vec<Device> = [] }
+@derive(std.Json)
+struct Note { id: u64, text: str, date: str, topic: str = "other" }
+@derive(std.Json)
+struct Notes { items: Vec<Note> = [], total: u64 = 0, nextOffset: Option<u64> = .None }
+@derive(std.Json)
+struct Schedule {
+    id: str = "", threadId: str = "", title: str = "", prompt: str = "", stamp: str = "",
+    intervalMinutes: u64 = 0, enabled: bool = true
+}
+@derive(std.Json)
+struct Plans { items: Vec<Schedule> = [] }
+@derive(std.Json)
+struct ToyMessage { role: str, content: str }
+@derive(std.Json)
+struct ToyChat { id: str = "", title: str = "", revision: u64 = 0, messages: Vec<ToyMessage> = [] }
+@derive(std.Json)
+struct ZoneList { items: Vec<str> = [] }
+@derive(std.Json)
+struct Key { id: str }
+@derive(std.Json)
+struct Transcription { text: str }
+@derive(std.Json)
+struct Companion { installed: bool }
+@derive(std.Json)
+struct FullGrant { confirmation: str, ttl: u64 }
+struct Target { id: str = "", folder: str = "", connection: str = "", confirmation: str = "", expiry: u64 = 0 }
+@derive(std.Json)
+struct Pixels { w: u64 = 0, h: u64 = 0, rgba: str = "" }
+
+struct LocalDraft { id: str, text: str, files: Vec<str>, reply: u64 = 0, browser: bool = false, answers: Vec<str> = [], request: str = "" }
+struct Image { id: str, texture: ui.ImageId, width: f32, height: f32 }
+struct Glyph { name: str, texture: ui.ImageId }
+struct Assets {
+    icons: Vec<Glyph> = []
+    blue: ui.ImageId = ui.ImageId.none()
+    wine: ui.ImageId = ui.ImageId.none()
+    cat: ui.ImageId = ui.ImageId.none()
+}
+
+struct State {
+    assets: Assets = Assets {}
+    page: Page = .Login
+    sheet: Sheet = .None
+    lang: str = "ru"
+    dark: bool = false
+    burgundy: bool = false
+    folded: bool = false
+    drawer: bool = false
+    saved_dark: bool = false
+    login_problem: bool = false
+    helper_installed: bool = false
+    grant_expiry: u64 = 0
+    choice: Target = Target {}
+    connection: str = ""
+    failure: bool = false
+    settings_busy: bool = false
+    progress: bool = false
+    selected_note: u64 = 0
+    requested_images: Vec<str> = []
+    editing_device: str = ""
+    option_text: str = ""
+    content_update: bool = false
+    record_start: u64 = 0
+    session: Session = Session {}
+    clock: Clock = Clock {}
+    checking: bool = false
+    signing: bool = false
+    settings: Settings = Settings {}
+    has_settings: bool = false
+    refreshed: bool = false
+    dismissed_zone: bool = false
+    zone_search: str = ""
+    zones: Vec<str> = []
+    threads: PageOfThreads = PageOfThreads {}
+    matches: PageOfThreads = PageOfThreads {}
+    query: str = ""
+    searching: bool = false
+    open_after_search: bool = false
+    preview: History = History {}
+    selected: u64 = 0
+    current: History = History {}
+    loading: bool = false
+    draft: str = ""
+    drafts: Vec<LocalDraft> = []
+    files: Vec<str> = []
+    pictures: Vec<Image> = []
+    sending: bool = false
+    recorded: bool = false
+    waiting_mic: bool = false
+    follow: bool = true
+    request_id: str = ""
+    reply_id: u64 = 0
+    answers: Vec<str> = []
+    form: Form = Form {}
+    browser_reply: bool = false
+    expanded: u64 = 0
+    devices: Vec<Device> = []
+    target: str = ""
+    folder: str = ""
+    mode: str = "auto"
+    confirmation: str = ""
+    device_name: str = ""
+    notes: Notes = Notes {}
+    plans: Vec<Schedule> = []
+    plan: Schedule = Schedule {}
+    interval: str = ""
+    toy_threads: PageOfThreads = PageOfThreads {}
+    toy: ToyChat = ToyChat {}
+    toy_text: str = ""
+    speech: bool = false
+    error: str = ""
+    notice: str = ""
+    clipboard: str = ""
+    sequence: u64 = 0
+    outbox: Vec<Command> = []
+    pending: Vec<Command> = []
+    native: Option<Action> = .None
+    bottom: bool = false
+    next_focus: str = ""
+    now_ms: u64 = 0
+    due_search: u64 = 0
+    next_refresh: u64 = 0
+    next_history: u64 = 0
+    next_clock: u64 = 0
+    dismiss_at: u64 = 0
+    accept_at: u64 = 0
+}
+
+fn tr(s: State, en: str, ru: str, uk: str) -> str {
+    if s.lang == "ru" { ru.clone() } else if s.lang == "uk" { uk.clone() } else { en.clone() }
+}
+
+fn first_name(s: State) -> str {
+    let name = s.session.user.name.trim()
+    if name.is_empty() { return s.session.user.username.clone() }
+    let parts = name.split(" ")
+    if parts.is_empty() { name } else { parts[0].clone() }
+}

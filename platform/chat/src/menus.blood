@@ -1,0 +1,162 @@
+namespace chat
+
+fn theme_switch(s: State, mut v: ui.View<Msg>, dark: bool) {
+    let p = palette(s)
+    let selected = s.dark == dark
+    let style = v.style(ui.Style {
+        bg: if selected { .Some(p.raised) } else { .None }, radius: 8.0,
+        shadow_alpha: if selected { 0.11 } else { 0.0 }, shadow_blur: 3.0, shadow_dy: 1.0
+    })
+    v.row(if dark { "dark" } else { "light" }, ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center, justify: .Center, style }) { mut v =>
+        if !selected { v.on_click(.Do(.Dark)) }
+        glyph(s, mut v, if dark { "Moon" } else { "Sun" }, 16.0)
+        let text = if dark { tr(s,"Dark","Тёмная","Темна") } else { tr(s,"Light","Светлая","Світла") }
+        label(mut v, "label", text, if selected { p.link } else { p.ink }, 14.0, ui.FACE_MEDIUM)
+    }
+}
+
+fn account_menu(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    identity(s, mut v, false)
+    line(mut v, "divider", p.line)
+    let style = fill(mut v, if s.dark { p.surface } else { rgb(0xf0f0f0) }, 10.0)
+    v.row("color", ui.Box { pad: ui.Insets.all(3.0), style }) { mut v =>
+        theme_switch(s, mut v, false)
+        theme_switch(s, mut v, true)
+    }
+    if !s.session.bot.is_empty() {
+        let name = shorten(mut v, s.session.bot, 111.0, 14.0, ui.FACE_REGULAR)
+        row_action(s, mut v, "bot", "BrandTelegram", tr(s, "Open @$name", "Открыть @$name", "Відкрити @$name"), false, .Do(.Telegram))
+    }
+    row_action(s, mut v, "settings", "Settings", tr(s, "Settings", "Настройки", "Налаштування"), false, .Go(.Settings))
+    line(mut v, "separator", p.line)
+    row_action(s, mut v, "logout", "Logout", tr(s, "Sign out", "Выйти", "Вийти"), false, .Show(.Logout))
+}
+
+fn menu_option(s: State, mut v: ui.View<Msg>, key: str, icon: str, title: str, hint: str, act: Action) {
+    let p = palette(s)
+    let style = tile(mut v, p, false, 8.0)
+    v.row(key, ui.Box { style, align: .Center, gap: 10.0, pad: ui.Insets.all(9.0) }) { mut v =>
+        v.on_click(.Do(act))
+        glyph(s, mut v, icon, 15.0)
+        v.col("text", ui.Box { gap: 5.0 }) { mut v =>
+            label(mut v, "title", title, p.ink, 14.0, ui.FACE_MEDIUM)
+            paragraph(mut v, "hint", hint, p.muted, 12.0)
+        }
+    }
+}
+
+fn thread_menu(s: State, mut v: ui.View<Msg>) {
+    menu_option(s, mut v, "fork", "GitFork", tr(s,"Create fork","Создать форк","Створити відгалуження"),
+        tr(s,"Start a new chat with this history.","Начать новый чат с этой историей.","Почати новий чат із цією історією."), .Fork)
+    menu_option(s, mut v, "compact", "Fold", tr(s,"Compact context","Сжать контекст","Стиснути контекст"),
+        tr(s,"Shorten the history for the model.","Сократить историю для модели.","Скоротити історію для моделі."), .Compact)
+    menu_option(s, mut v, "schedule", "CalendarClock", tr(s,"Schedule…","Запланировать…","Запланувати…"),
+        tr(s,"Run a request later or regularly.","Выполнить запрос позже или регулярно.","Виконати запит пізніше або регулярно."), .NewSchedule)
+}
+
+fn toys_menu(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    paragraph(mut v, "hint", tr(s,"Choose a toy. Your toy chats are collected in one list.", "Выберите игрушку. Все чаты с игрушками собраны в одном списке.", "Виберіть іграшку. Усі чати з іграшками зібрано в одному списку."), p.muted, 14.0)
+    let style = button_style(mut v, p, .Plain, 16.0)
+    v.row("kashka", ui.Box { style, gap: 14.0, h: .Fixed(74.0), pad: ui.Insets.xy(15.0, 0.0), align: .Center }) { mut v =>
+        v.on_click(.Go(.Kashka))
+        v.image("cat", ui.Size { w: 43.0, h: 43.0 }, s.assets.cat)
+        v.col("text", ui.Box { gap: 5.0 }) { mut v =>
+            label(mut v, "name", tr(s,"Kashka","Кашка","Кашка"), p.ink, 14.0, ui.FACE_MEDIUM)
+            label(mut v, "tip", tr(s,"Chat with Kashka","Поболтайте с Кашкой","Поспілкуйтеся з Кашкою"), p.muted, 14.0, ui.FACE_REGULAR)
+        }
+        glyph(s, mut v, "ChevronRight", 17.0)
+    }
+}
+
+fn search_item(s: State, mut v: ui.View<Msg>, i: u64, w: f32, wide: bool) {
+    let p = palette(s)
+    let t = s.matches.items[i]
+    let selected = s.selected == i
+    let st = tile(mut v, p, selected, 11.0)
+    v.row_at("hit", i, ui.Box { pad: ui.Insets.xy(12.0, 12.0), align: .Center, gap: 9.0, style: st }) { mut v =>
+        v.on_click(.Select(if wide { .Preview } else { .Match }, i))
+        glyph(s, mut v, "Message", 18.0)
+        v.col("content", ui.Box { gap: 5.0 }) { mut v =>
+            single(mut v, "title", t.title, w-95.0, if selected { p.link } else { p.ink }, 14.0, ui.FACE_MEDIUM)
+            let text = if t.searchMatch.text.is_empty() { t.preview.clone() } else { t.searchMatch.text.clone() }
+            single(mut v, "snippet", text, w-95.0, p.muted, 12.0, ui.FACE_REGULAR)
+        }
+        icon_button(s, mut v, "open", "ArrowUpRight", tr(s,"Open","Открыть","Відкрити"), .Quiet, 25.0, .Select(.Match, i))
+    }
+}
+
+fn search_preview(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    let st = fill(mut v, p.surface, 14.0)
+    v.col("preview", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0, style: st }) { mut v =>
+        if s.selected < s.matches.items.len() {
+            let t = s.matches.items[s.selected]
+            single(mut v, "title", t.title, w-34.0, p.ink, 15.0, ui.FACE_SEMIBOLD)
+            line(mut v, "hr", p.line)
+            v.scroll("sample-${t.id}", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+                if busy(s, "preview") { ui.kit.spinner(mut v, "wait", 16.0, p.accent) }
+                else if s.preview.thread.id == t.id {
+                    for i in 0u64..s.preview.messages.len() {
+                        let m = s.preview.messages[i]
+                        v.col_ix(i, ui.Box {}) { mut v =>
+                            if m.role == "user" { user_message(s, mut v, m.text, w-34.0) }
+                            else { paragraph(mut v, "answer", m.text, p.ink, 14.0) }
+                        }
+                    }
+                }
+            }
+            button(s, mut v, "open", "", tr(s, "Open chat", "Открыть чат", "Відкрити чат"), .Blue, .Fill, 37.0, 11.0, .Select(.Match, s.selected))
+        }
+    }
+}
+
+fn search_sheet(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let p = palette(s)
+    let wide = w > 625.0
+    let results = if wide { w * 0.42 } else { w }
+    control(s, mut v, "search", .Query, tr(s, "Search chats and messages", "Поиск по чатам и сообщениям", "Пошук у чатах і повідомленнях"), s.query, 15.0, true)
+    v.on_key(.Enter, ui.Mods {}, .Do(.SearchEnter))
+    v.key(.Up, ui.Mods {}, .Do(.PreviousResult))
+    v.key(.Down, ui.Mods {}, .Do(.NextResult))
+    v.row("found", ui.Box { h: .Fixed(smaller(415.0, h - 165.0)), gap: 15.0 }) { mut v =>
+        v.scroll("results", ui.Box { w: .Fixed(results), h: .Fill, gap: 4.0 }) { mut v =>
+            if s.searching { ui.kit.spinner(mut v, "wait", 18.0, p.accent) }
+            if !s.searching && s.matches.items.is_empty() {
+                paragraph(mut v, "empty", tr(s,"No results","Ничего не найдено","Нічого не знайдено"), p.muted, 14.0)
+            }
+            for i in 0u64..s.matches.items.len() { search_item(s, mut v, i, results, wide) }
+            if s.matches.nextOffset > 0 {
+                action(s, mut v, "more", tr(s, "Load more","Показать ещё","Показати ще"), .Subtle, .Do(.MoreMatches))
+            }
+        }
+        if wide { search_preview(s, mut v, w-results-15.0) }
+    }
+}
+
+fn language_sheet(s: State, mut v: ui.View<Msg>) {
+    row_action(s, mut v, "en", "", "English", s.lang == "en", .Language("en"))
+    row_action(s, mut v, "ru", "", "Русский", s.lang == "ru", .Language("ru"))
+    row_action(s, mut v, "uk", "", "Українська", s.lang == "uk", .Language("uk"))
+}
+
+fn zone_sheet(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let p = palette(s)
+    control(s, mut v, "zone", .Zone, tr(s, "Find a city or time zone","Введите город или часовой пояс","Введіть місто або часовий пояс"), s.zone_search, 15.0, true)
+    v.scroll("zones", ui.Box { h: .Fixed(smaller(315.0, h-201.0)), gap: 2.0 }) { mut v =>
+        if !s.clock.zone.is_empty() && s.zone_search.trim().is_empty() {
+            row_action(s, mut v, "local", "Clock", s.clock.zone, false, .Do(.ChooseZone))
+            line(mut v, "divider", p.line)
+        }
+        if s.zones.is_empty() && !busy(s, "zones") {
+            paragraph(mut v, "empty", tr(s, "No time zones found","Пояс не найден","Пояс не знайдено"), p.muted, 14.0)
+        }
+        for i in 0u64..s.zones.len() {
+            let title = shorten(mut v, s.zones[i], w - 36.0, 14.0, ui.FACE_REGULAR)
+            let current = s.settings.timeZone ?? ""
+            row_action(s, mut v, "zone-$i", "", title, s.zones[i] == current, .Select(.Zone, i))
+        }
+    }
+    action(s, mut v, "reset", tr(s, "Clear time zone","Сбросить часовой пояс","Скинути часовий пояс"), .Quiet, .Do(.ClearZone))
+}

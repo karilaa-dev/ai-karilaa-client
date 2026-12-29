@@ -1,0 +1,36 @@
+namespace chat
+
+fn access(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    let card = v.style(ui.Style { bg: .Some(p.base), border: .Some(p.line), border_w: 1.0, radius: 24.0,
+        shadow_alpha: 0.065, shadow_dy: 7.0, shadow_blur: 24.0 })
+    let pad = if w < 464.0 { 23.0 } else { 36.0 }
+    v.col("access", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(smaller(410.0, w - 32.0)), style: card, align: .Center, pad: ui.Insets.all(pad) }) { mut v =>
+            brand(s, mut v, 56.0)
+            space(mut v, "before-title", 20.0)
+            label(mut v, "title", "AI KaRiLaA", p.ink, 22.0, ui.FACE_SEMIBOLD)
+            space(mut v, "after-title", 7.0)
+            if s.signing {
+                centered(mut v, "help", tr(s, "Confirm sign-in on the website. This window will update automatically.", "Подтвердите вход на сайте. Это окно обновится автоматически.", "Підтвердьте вхід на сайті. Це вікно оновиться автоматично."), p.muted, 15.0, ui.FACE_REGULAR)
+            } else {
+                centered(mut v, "help", tr(s, "Continue your Telegram chats\nwith the assistant on your Mac.", "Продолжайте чаты с ассистентом\nиз Telegram на вашем Mac.", "Продовжуйте чати з асистентом\nіз Telegram на вашому Mac."), p.muted, 15.0, ui.FACE_REGULAR)
+            }
+            space(mut v, "action-gap", 28.0)
+            if !s.error.is_empty() {
+                centered(mut v, "error", s.error, p.danger, 14.0, ui.FACE_REGULAR)
+                space(mut v, "after-error", 12.0)
+            }
+            if s.checking {
+                ui.kit.spinner(mut v, "loading", 25.0, p.accent)
+            } else if s.signing {
+                button(s, mut v, "cancel", "", tr(s, "Cancel", "Отмена", "Скасувати"), .Plain, .Fill, 46.0, 13.0, .Do(.CancelLogin))
+            } else {
+                button(s, mut v, "login", "BrandTelegram.white", tr(s, "Sign in on the website", "Войти через сайт", "Увійти через сайт"), .Blue, .Fill, 46.0, 13.0, .Do(.Login))
+                if !s.error.is_empty() {
+                    button(s, mut v, "retry", "Refresh", tr(s, "Try again", "Повторить", "Спробувати ще раз"), .Quiet, .Fill, 40.0, 12.0, .Do(.Resume))
+                }
+            }
+        }
+    }
+}

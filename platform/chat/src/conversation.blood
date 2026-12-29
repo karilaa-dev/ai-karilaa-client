@@ -1,0 +1,133 @@
+namespace chat
+
+fn conversation_header(s: State, mut v: ui.View<Msg>, width: f32, toy: bool) {
+    let p = palette(s)
+    let t = s.current.thread
+    v.row("thread-bar", ui.Box { h: .Fixed(63.0), pad: ui.Insets.xy(19.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+        if toy {
+            v.image("cat", ui.Size { w: 33.0, h: 33.0 }, s.assets.cat)
+            label(mut v, "name", tr(s,"Kashka","Кашка","Кашка"), p.ink, 15.0, ui.FACE_SEMIBOLD)
+            spring(mut v)
+            icon_button(s, mut v, "new", "Edit.ink", tr(s,"New chat","Новый чат","Новий чат"), .Quiet, 34.0, .Do(.ToyNew))
+        } else {
+            v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+                let title = if t.title.is_empty() { tr(s,"Conversation","Чат","Чат") } else { t.title.clone() }
+                single(mut v, "title", title, width - (if width >= 615.0 { 277.0 } else { 100.0 }), p.ink, 15.0, ui.FACE_SEMIBOLD)
+                let count = s.current.messages.len()
+                let group = group_title(s, t.group)
+                let summary = if t.device.name.is_empty() {
+                    tr(s, "$group · $count messages", "$group · сообщений: $count", "$group · повідомлень: $count")
+                } else { "${t.device.name} · ${t.device.mode} · ${t.device.folder}" }
+                single(mut v, "when", summary, width - (if width >= 615.0 { 277.0 } else { 100.0 }), p.muted, 12.0, ui.FACE_REGULAR)
+            }
+            if width >= 615.0 {
+                let st = tile(mut v, p, false, 10.0)
+                v.row("schedule", ui.Box { w: .Hug, h: .Fixed(33.0), gap: 6.0, align: .Center, style: st }) { mut v =>
+                    v.on_click(.Do(.NewSchedule))
+                    glyph(s, mut v, "CalendarClock.muted", 17.0)
+                    label(mut v, "label", tr(s,"Schedule","Запланировать","Запланувати"), p.muted, 14.0, ui.FACE_MEDIUM)
+                }
+            }
+            icon_button(s, mut v, "more", "Dots", tr(s,"More","Действия","Дії"), .Quiet, 32.0, .Show(.ThreadMenu))
+        }
+    }
+    line(mut v, "header-rule", p.line)
+}
+
+fn transcript(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    if s.loading { ui.kit.spinner(mut v, "loading", 23.0, p.accent) }
+    if s.current.olderCursor != 0 {
+        button(s, mut v, "older", "", tr(s,"Earlier messages","Предыдущие сообщения","Попередні повідомлення"), .Quiet, .Fill, 34.0, 8.0, .Do(.MoreMessages))
+    }
+    for i in 0u64..s.current.messages.len() {
+        chat_line(s, mut v, s.current.messages[i], i, w)
+    }
+    let draft = s.current.draft
+    let activity = s.current.thread.activity.state
+    if s.sending {
+        user_message(s, mut v, s.draft, w)
+        ui.kit.spinner(mut v, "sending", 18.0, p.accent)
+    } else if activity == "interrupted" {
+        paragraph(mut v, "interrupted", tr(s,"Response interrupted","Ответ прерван","Відповідь перервано"), p.muted, 14.0)
+    } else if !activity.is_empty() || !draft.text.is_empty() || !draft.thinking.is_empty() {
+        v.col("stream", ui.Box { gap: 10.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+            if s.settings.streaming && !draft.text.is_empty() { paragraph(mut v, "partial", draft.text, p.ink, 15.0) }
+            if !draft.thinking.is_empty() && s.settings.streaming { paragraph(mut v, "thinking", draft.thinking, p.muted, 14.0) }
+            v.row("status", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
+                ui.kit.spinner(mut v, "spinner", 17.0, p.accent)
+                let text = if activity == "queued" { tr(s,"In queue","В очереди","У черзі") }
+                    else if activity == "stopping" { tr(s,"Stopping…","Остановка…","Зупинка…") }
+                    else { tr(s,"Responding…","Пишет ответ…","Пише відповідь…") }
+                small(mut v, "activity", text, p.muted)
+            }
+        }
+    }
+}
+
+fn conversation(s: State, mut v: ui.View<Msg>, width: f32, compact: bool, height: f32) {
+    let w = content(width)
+    let x = (width - w) * 0.5
+    let p = palette(s)
+    let toy = s.page == .Kashka
+    conversation_header(s, mut v, width, toy)
+    if toy && s.toy.messages.is_empty() && !s.sending && !busy(s, "kashka") {
+        v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 17.0 }) { mut v =>
+            v.image("cat", ui.Size { w: 76.0, h: 76.0 }, s.assets.cat)
+            label(mut v, "label", tr(s,"Chat with Kashka","Поболтайте с Кашкой","Поспілкуйтеся з Кашкою"), p.muted, 15.0, ui.FACE_REGULAR)
+        }
+    } else {
+        v.scroll("messages", ui.Box { h: .Fill, gap: 8.0, pad: padding(x, 10.0, x, 19.0) }) { mut v =>
+            if toy {
+                for i in 0u64..s.toy.messages.len() {
+                    let m = s.toy.messages[i]
+                    v.col_at("toy", i, ui.Box { pad: ui.Insets.xy(0.0, 9.0) }) { mut v =>
+                        if m.role == "user" { user_message(s, mut v, m.content, w) }
+                        else {
+                            v.row("reply", ui.Box { gap: 12.0 }) { mut v =>
+                                v.image("cat", ui.Size { w: 32.0, h: 32.0 }, s.assets.cat)
+                                paragraph(mut v, "text", m.content, p.ink, 15.0)
+                            }
+                        }
+                    }
+                }
+                if s.sending { user_message(s, mut v, s.toy_text, w) }
+                if s.sending || busy(s,"kashka") { ui.kit.spinner(mut v, "wait", 18.0, p.accent) }
+            } else { transcript(s, mut v, w) }
+        }
+    }
+    v.col("footer", ui.Box { pad: padding(x, 9.0, x, 17.0) }) { mut v =>
+        v.col("dock", ui.Box { gap: 9.0 }) { mut v =>
+            if !toy && s.files.is_empty() && height > (if w < 485.0 { 645.0 } else { 530.0 }) {
+                zone_notice(s, mut v, w)
+            }
+            if !s.follow && !s.bottom && !toy {
+                button(s, mut v, "latest", "ArrowDown", tr(s,"Latest message","Вниз","Униз"), .Subtle, .Hug, 31.0, 11.0, .Do(.ScrollEnd))
+            }
+            composer(s, mut v, compact, w, toy)
+        }
+    }
+}
+
+fn toy_sidebar(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    v.col("tools", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 1.0) }) { mut v =>
+        button(s, mut v, "new", "Edit.ink", tr(s, "New chat", "Новый чат", "Новий чат"), .Plain, .Fill, 40.0, 20.0, .Do(.ToyNew))
+        button(s, mut v, "back", "", tr(s, "←   Back to chats", "←   К обычным чатам", "←   До звичайних чатів"), .Blue, .Fill, 40.0, 20.0, .Do(.New))
+    }
+    v.scroll("toys", ui.Box { h: .Fill, gap: 5.0, pad: ui.Insets.xy(10.0, 23.0) }) { mut v =>
+        if s.toy_threads.items.is_empty() {
+            paragraph(mut v, "empty", tr(s,"Your toy chats will appear here.","Здесь появятся ваши чаты с игрушками.","Тут з’являться ваші чати з іграшками."), p.muted, 14.0)
+        }
+        for i in 0u64..s.toy_threads.items.len() {
+            let t = s.toy_threads.items[i]
+            let name = shorten(mut v, t.title, 192.0, 14.0, ui.FACE_REGULAR)
+            row_action(s, mut v, "toy-$i", "Message", name, t.id == s.toy.id, .Select(.Toy, i))
+        }
+        if s.toy_threads.nextOffset > 0 {
+            action(s, mut v, "more", tr(s,"Load more","Показать ещё","Показати ще"), .Quiet, .Do(.MoreToys))
+        }
+    }
+    line(mut v, "separator", p.line)
+    v.col("footer", ui.Box { pad: ui.Insets.all(7.0) }) { mut v => identity(s, mut v, true) }
+}

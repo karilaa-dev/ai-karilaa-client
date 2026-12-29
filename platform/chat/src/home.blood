@@ -1,0 +1,180 @@
+namespace chat
+
+fn zone_notice(s: State, mut v: ui.View<Msg>, width: f32) {
+    if !s.has_settings || s.settings.timeZone is .Some(_) || s.dismissed_zone || s.clock.zone.is_empty() { return }
+    let p = palette(s)
+    let card = box_style(mut v, p.surface, p.line, 19.0)
+    let zone = s.clock.zone
+    let local = "${s.clock.now} (${s.clock.offset})"
+    let use = tr(s, "Use $zone", "Использовать $zone", "Використати $zone")
+    let other = tr(s, "Choose another", "Выбрать другой", "Вибрати інший")
+    let single_row = v.measure_text(use, ui.Font.sized(14.0, ui.FACE_MEDIUM)) + v.measure_text(other, ui.Font.sized(14.0, ui.FACE_MEDIUM)) + 129.0 <= width
+    v.col("zone", ui.Box { gap: 10.0, pad: ui.Insets.all(15.0), style: card }) { mut v =>
+        v.row("notice", ui.Box { gap: 12.0 }) { mut v =>
+            let clock = fill(mut v, ui.Color.over_srgb(p.surface, p.accent, 0.13), 10.0)
+            v.row("clock", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style: clock, align: .Center, justify: .Center }) { mut v =>
+                glyph(s, mut v, "Clock", 17.0)
+            }
+            v.col("copy", ui.Box { gap: 6.0, pad: padding(0.0, 7.0, 0.0, 0.0) }) { mut v =>
+                label(mut v, "title", tr(s, "Set your time zone", "Укажите часовой пояс", "Укажіть часовий пояс"), p.ink, 14.0, ui.FACE_SEMIBOLD)
+                paragraph(mut v, "explain", tr(s,
+                    "This device uses $zone, where it is $local. The assistant uses your time zone for dates and reminders.",
+                    "На этом устройстве выбран пояс $zone, там сейчас $local. Ассистент учитывает часовой пояс в датах и напоминаниях.",
+                    "На цьому пристрої вибрано пояс $zone, зараз там $local. Асистент враховує часовий пояс у датах і нагадуваннях."), p.muted, 14.0)
+            }
+            icon_button(s, mut v, "close", "X", tr(s, "Dismiss", "Закрыть", "Закрити"), .Quiet, 25.0, .Do(.DismissZone))
+        }
+        if single_row {
+            v.row("choose", ui.Box { gap: 7.0, pad: padding(44.0, 0.0, 0.0, 0.0) }) { mut v =>
+                action(s, mut v, "use", use, .Blue, .Do(.ChooseZone))
+                action(s, mut v, "other", other, .Plain, .Show(.Zone))
+            }
+        } else {
+            let title = shorten(mut v, use, width - 52.0, 14.0, ui.FACE_MEDIUM)
+            action(s, mut v, "use", title, .Blue, .Do(.ChooseZone))
+            action(s, mut v, "other", other, .Plain, .Show(.Zone))
+        }
+    }
+}
+
+fn composer(s: State, mut v: ui.View<Msg>, compact: bool, width: f32, toy: bool) {
+    let p = palette(s)
+    let active = !toy && !s.current.thread.activity.state.is_empty() && s.current.thread.activity.state != "interrupted"
+    let input = if toy { s.toy_text.clone() } else { s.draft.clone() }
+    let can_send = !s.sending && (!input.trim().is_empty() || (!toy && !s.files.is_empty()))
+    let prompt = if toy { tr(s, "Message Kashka…", "Напишите Кашке…", "Напишіть Кашці…") } else if s.page == .Home { tr(s, "Ask anything", "Спросите что угодно", "Запитайте що завгодно") }
+        else { tr(s, "Message", "Напишите сообщение", "Напишіть повідомлення") }
+    let bg = v.style(ui.Style { bg: .Some(p.raised), border: .Some(p.edge), border_w: 1.0, radius: 28.0,
+        shadow_alpha: 0.07, shadow_blur: 12.0, shadow_dy: 4.0 })
+    v.col("composer", ui.Box { style: bg }) { mut v =>
+        if !toy && s.reply_id != 0 {
+            v.row("reply", ui.Box { pad: padding(19.0, 9.0, 15.0, 1.0), align: .Center, gap: 8.0 }) { mut v =>
+                let prefix = if s.browser_reply { tr(s,"Browser session","Сеанс браузера","Сеанс браузера") } else { tr(s,"Answering a question","Ответ на вопрос","Відповідь на запитання") }
+                small(mut v, "target", prefix, p.link)
+                spring(mut v)
+                icon_button(s, mut v, "cancel", "X", tr(s,"Cancel reply","Отменить ответ","Скасувати відповідь"), .Quiet, 24.0, .Do(.CancelReply))
+            }
+        }
+        if !toy && !s.files.is_empty() {
+            v.col("files", ui.Box { gap: 4.0, pad: padding(15.0, 12.0, 14.0, 0.0) }) { mut v =>
+                for i in 0u64..s.files.len() {
+                    let parts = s.files[i].split("/")
+                    v.row_at("file", i, ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                        glyph(s, mut v, "File", 17.0)
+                        single(mut v, "name", parts[parts.len()-1], width-116.0, p.ink, 13.0, ui.FACE_MEDIUM)
+                        spring(mut v)
+                        icon_button(s, mut v, "remove", "X", tr(s,"Remove","Убрать","Вилучити"), .Quiet, 25.0, .Select(.DropFile, i))
+                    }
+                }
+            }
+        }
+        v.row("input", ui.Box { h: .Fixed(if compact { 60.0 } else { 56.0 }), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            if !toy && !s.recorded {
+                icon_button(s, mut v, "attach", "Paperclip", tr(s,"Attach a file","Прикрепить файл","Прикріпити файл"), .Quiet, 38.0, .Do(.File))
+            }
+            if toy {
+                icon_button(s, mut v, "speech", if s.speech { "Volume" } else { "VolumeOff" }, tr(s, "Read aloud", "Озвучка", "Озвучення"), .Subtle, 36.0, .Do(.ToySpeech))
+            }
+            if s.recorded {
+                icon_button(s, mut v, "discard", "X", tr(s,"Cancel","Отмена","Скасувати"), .Quiet, 38.0, .Do(.CancelVoice))
+                dot(mut v, "live", p.danger, 8.0)
+                small(mut v, "recording", tr(s,"Recording…","Запись…","Запис…"), p.ink)
+                spring(mut v)
+            } else {
+                control(s, mut v, "draft", if toy { .Toy } else { .Draft }, prompt, input, if compact { 16.0 } else { 15.0 }, false)
+                v.on_key(.Enter, ui.Mods {}, .Do(if toy { .ToySend } else { .Send }))
+            }
+            if busy(s, "transcribe") || s.waiting_mic {
+                ui.kit.spinner(mut v, "recording-pending", 17.0, p.accent)
+            } else {
+                icon_button(s, mut v, "mic", if s.recorded { "Microphone.red" } else { "Microphone" }, tr(s, "Voice message", "Голосовое сообщение", "Голосове повідомлення"), .Quiet, 31.0, .Do(.Voice))
+            }
+            let size = if compact { 40.0 } else { 38.0 }
+            if active && !can_send {
+                icon_button(s, mut v, "stop", "PlayerStopFilled", tr(s,"Stop","Остановить","Зупинити"), .Blue, size, .Do(.Stop))
+            } else if can_send && !s.recorded {
+                icon_button(s, mut v, "send", "ArrowUp", tr(s,"Send","Отправить","Надіслати"), .Blue, size, .Do(if toy { .ToySend } else { .Send }))
+            } else {
+                let dim = fill(mut v, ui.Color.over_srgb(p.raised, p.accent, 0.45), 20.0)
+                v.row("busy", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: dim }) { mut v =>
+                    if s.sending { ui.kit.spinner(mut v, "sending", 16.0, rgb(0xffffff)) } else { glyph(s, mut v, "ArrowUp", 18.0) }
+                }
+            }
+        }
+    }
+}
+
+fn greeting(s: State) -> str {
+    let name = first_name(s)
+    let hello = if s.clock.hour < 5 { tr(s, "Good night", "Доброй ночи", "Доброї ночі") }
+        else if s.clock.hour < 12 { tr(s, "Good morning", "Доброе утро", "Доброго ранку") }
+        else if s.clock.hour < 18 { tr(s, "Good afternoon", "Добрый день", "Добрий день") }
+        else { tr(s, "Good evening", "Добрый вечер", "Добрий вечір") }
+    if name.is_empty() { hello } else { "$hello, $name" }
+}
+
+fn current_target(s: State) -> str {
+    for item in s.devices {
+        if item.id == s.target { return if s.mode == "full" { "${item.name} · Full" } else { item.name.clone() } }
+    }
+    if !s.target.is_empty() { return tr(s,"Computer unavailable","Компьютер недоступен","Комп’ютер недоступний") }
+    tr(s,"Cloud","Облако","Хмара")
+}
+
+fn home(s: State, mut v: ui.View<Msg>, width: f32, compact: bool) {
+    let p = palette(s)
+    let w = content(width)
+    let head = if compact { 48.0 } else { 68.0 }
+    v.scroll("home", ui.Box { h: .Fill, align: .Center, pad: padding((width - w) * 0.5, head, (width - w) * 0.5, 26.0) }) { mut v =>
+        v.col("center", ui.Box { w: .Fixed(w), align: .Center }) { mut v =>
+            if !compact {
+                brand(s, mut v, 52.0)
+                space(mut v, "after-logo", 20.0)
+            }
+            centered(mut v, "greeting", greeting(s), p.ink, if compact { 24.0 } else { 28.0 }, ui.FACE_SEMIBOLD)
+            space(mut v, "after-title", 22.0)
+            composer(s, mut v, compact, w, false)
+            space(mut v, "after-composer", 7.0)
+            v.row("target", ui.Box {}) { mut v =>
+                let name = shorten(mut v, current_target(s), w - 70.0, 14.0, ui.FACE_MEDIUM)
+                let hover = tile(mut v, p, false, 10.0)
+                v.row("choose", ui.Box { w: .Hug, h: .Fixed(34.0), pad: ui.Insets.xy(9.0, 0.0), align: .Center, gap: 6.0, style: hover }) { mut v =>
+                    v.on_click(.Show(.Target))
+                    glyph(s, mut v, if s.target.is_empty() { "Cloud" } else { "DeviceDesktop" }, 16.0)
+                    label(mut v, "name", name, p.muted, 14.0, ui.FACE_MEDIUM)
+                    v.row("indicator", ui.Box { w: .Hug }) { mut v => glyph(s, mut v, "ChevronDown", 14.0) }
+                }
+            }
+            if !s.target.is_empty() && !s.folder.is_empty() {
+                single(mut v, "folder", s.folder, w-24.0, p.muted, 12.0, ui.FACE_REGULAR)
+            }
+            space(mut v, "before-zone", if compact { 27.0 } else { 20.0 })
+            zone_notice(s, mut v, w)
+            if !s.threads.items.is_empty() {
+                space(mut v, "before-recents", 25.0)
+                v.col("recent", ui.Box { gap: 1.0 }) { mut v =>
+                    v.row("header", ui.Box { h: .Fixed(28.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
+                        label(mut v, "title", tr(s, "Recent chats", "Недавние чаты", "Нещодавні чати"), p.muted, 13.0, ui.FACE_MEDIUM)
+                    }
+                    for i in 0u64..s.threads.items.len() {
+                        if i == 3 { break }
+                        let t = s.threads.items[i]
+                        let st = tile(mut v, p, false, 13.0)
+                        v.row_at("item", i, ui.Box { h: .Fixed(64.0), gap: 14.0, style: st, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                            v.on_click(.Select(.Thread, i))
+                            let swatch = fill(mut v, p.tint, 9.0)
+                            v.row("tile", ui.Box { w: .Fixed(48.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: swatch }) { mut v =>
+                                glyph(s, mut v, "Message", 20.0)
+                            }
+                            v.col("text", ui.Box { gap: 5.0 }) { mut v =>
+                                single(mut v, "title", t.title, w-114.0, p.ink, 14.0, ui.FACE_MEDIUM)
+                                if !t.preview.is_empty() { single(mut v, "preview", t.preview, w-114.0, p.muted, if compact { 13.0 } else { 12.0 }, ui.FACE_REGULAR) }
+                            }
+                            glyph(s, mut v, "ArrowUpRight", 17.0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

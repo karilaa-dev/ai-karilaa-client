@@ -1,0 +1,52 @@
+namespace chat
+
+fn assets_dir() -> str needs { std.os.Libc } {
+    let root = try { std.path.parent_in(.Posix, std.os.self_path()?)? } catch { _ => return "" }
+    if std.os.target() is .MacOs { "$root/../Resources/Chat" } else { "$root/assets" }
+}
+
+fn render(move s: State, output: str, w: f32, h: f32) -> u8 needs { std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    let host = ui.Window.open(w, h, "AI KaRiLaA Chat", .Light, .Headless { scale: .Scale1x })
+    if !host.is_open() { return 2 }
+    defer host.close()
+    if !load_assets(mut host, mut s, assets_dir()) { return 3 }
+    let scene = ui.Scene.open<Msg>(2048, w, h)
+    let kind = scene.step_host_with(s, mut host, draw)
+    let _ = host.present_offscreen(mut scene, kind, false)
+    if !output.is_empty() && !host.screenshot(output) { return 4 }
+    0
+}
+
+// Smoke-test a real window without opening a session, microphone, network or
+// the companion app. This path is also run from the mounted disk image.
+fn verify_window(mut host: ui.Window, mut s: State) -> u8 needs { ui.WindowHost } {
+    let scene = ui.Scene.open<Msg>(2048, 1280.0, 800.0)
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    for _ in 0u64..12u64 {
+        let ev = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+        if !host.poll_inputs_with(35, mut ev, mut scene, mut s, ui.OutlineText {}, draw, on) { return 8 }
+        let kind = scene.step_host_with(s, mut host, draw)
+        let _ = host.present(mut scene, kind, false)
+    }
+    if scene.rect_of(ui.key("app")) is .Some(_) { 0 } else { 8 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Native } {
+        let args = std.os.args()
+        if args.len() >= 1 && args[0] == "--verify" {
+            return render(State {}, if args.len() == 2 { args[1].clone() } else { "" }, 1000.0, 700.0)
+        }
+        let host = ui.Window.open(1280.0, 800.0, "AI KaRiLaA Chat", .Light, .Standard { min_w_pt: 355.0, min_h_pt: 460.0 })
+        if !host.is_open() { return 2 }
+        defer host.close()
+        let s = State {}
+        configure(mut s, Native.preferences())
+        if s.dark { let _ = host.set_theme(.Dark) }
+        let dir = assets_dir()
+        if !load_assets(mut host, mut s, dir) { return 3 }
+        if args.len() == 1 && args[0] == "--verify-window" { return verify_window(mut host, mut s) }
+        let root = try { std.path.parent_in(.Posix, std.os.self_path()?)? } catch { _ => return 2 }
+        run(mut host, mut s, dir, "$root/chat-transport")
+    }
+}

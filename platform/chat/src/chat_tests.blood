@@ -1,0 +1,188 @@
+namespace chat
+
+test "switching chats preserves private drafts and their attachments" {
+    let s = example()
+    edit(mut s, .Draft, "Home")
+    select_item(mut s, .Thread, 1)
+    edit(mut s, .Draft, "Second")
+    s.files.push("/tmp/selected.txt")
+    select_item(mut s, .Thread, 0)
+    assert s.draft.is_empty() && s.files.is_empty()
+    select_item(mut s, .Thread, 1)
+    assert s.draft == "Second" && s.files.len() == 1
+    perform(mut s, .New)
+    assert s.draft == "Home" && s.files.is_empty() && s.target == "" && s.mode == "auto"
+}
+
+test "a cloud account never starts a remote computer" {
+    let s = example()
+    refresh(mut s)
+    navigate(mut s, .Settings)
+    navigate(mut s, .Computers)
+    for cmd in s.outbox {
+        assert cmd.kind != "launchCompanion" && cmd.kind != "installCompanion"
+    }
+    assert s.target.is_empty() && s.confirmation.is_empty() && s.mode == "auto"
+}
+
+test "a full access grant needs a separate decision and is consumed by one new conversation" {
+    let s = example()
+    s.devices = [Device { id: "pc", connectionId: "current", name: "Work", online: true, platform: "macos", autoEnabled: true, fullEnabled: true }]
+    show(mut s, .Target)
+    select_item(mut s, .Device, 0)
+    perform(mut s, .Full)
+    assert s.mode == "auto" && s.sheet == .FullAccess
+    perform(mut s, .AcceptFull)
+    assert s.mode == "auto"
+    s.choice.confirmation = "one-use"
+    s.choice.expiry = 60000
+    s.accept_at = 5000
+    perform(mut s, .AcceptFull)
+    assert s.mode == "auto"
+    let _ = tick(mut s, 5000)
+    perform(mut s, .AcceptFull)
+    assert s.mode == "full"
+    s.request_id = "request-1"
+    edit(mut s, .Draft, "hello")
+    s.request_id = "first"
+    send_draft(mut s)
+    assert s.mode == "auto" && s.confirmation.is_empty()
+    let last = s.outbox.len() - 1
+    assert s.outbox[last].kind == "create" && s.outbox[last].mode == "full"
+}
+
+test "rendered home controls dispatch through the scene" {
+    let s = example()
+    let scene = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let root = ui.key("app").child("window").child("sidebar")
+    scene.input_with(mut s, .Activate { id: root.child("tools").child("quick").child("search") }, draw, on)
+    assert s.sheet == .Search
+    assert busy(s, "search")
+    perform(mut s, .Close)
+    scene.input_with(mut s, .Activate { id: root.child("footer").child("settings") }, draw, on)
+    assert s.page == .Settings
+}
+
+test "the default window is a signed out chat, without computer access" {
+    let s = State {}
+    assert s.page == .Login && !s.session.authenticated
+    assert !s.helper_installed && s.target.is_empty() && s.outbox.is_empty()
+}
+
+
+test "app login and site-only use never request device status, installation or pairing" {
+    let s = State {}
+    let event = Event { kind: "login", seq: 1, status: 200, thread: "", id: "",
+        payload: "{\"authenticated\":true,\"user\":{\"id\":123,\"name\":\"Mia\"},\"bot\":\"example_bot\",\"maxFileBytes\":512000}" }
+    receive(mut s, Command { kind: "login" }, event)
+    assert s.page == .Home && s.session.user.id == 123
+    navigate(mut s, .Settings)
+    let _ = tick(mut s, 20000)
+    for cmd in s.outbox { assert cmd.kind == "clock" || cmd.kind == "threads" || cmd.kind == "settings" || cmd.kind == "avatar" }
+    let before = s.outbox.len()
+    perform(mut s, .Connect)
+    assert s.outbox.len() == before
+    navigate(mut s, .Computers)
+    show(mut s, .Connect)
+    perform(mut s, .Close)
+    for cmd in s.outbox { assert cmd.kind != "launchCompanion" && cmd.kind != "installCompanion" }
+}
+
+test "install opens the site only after confirmation, launch stays separate" {
+    let s = example()
+    s.sheet = .Connect
+    perform(mut s, .Connect)
+    assert s.sheet == .None && s.outbox.len() == 1 && s.outbox[0].kind == "installCompanion"
+    s.helper_installed = true
+    s.sheet = .Connect
+    perform(mut s, .Connect)
+    assert s.outbox.len() == 2 && s.outbox[1].kind == "launchCompanion"
+}
+
+test "cancelled, expired and disconnected computer choices do not dispatch a turn" {
+    let s = example()
+    s.devices = [Device { id: "abc", connectionId: "first", name: "Computer", platform: "macos", online: true, autoEnabled: true, fullEnabled: true }]
+    show(mut s, .Target)
+    select_item(mut s, .Device, 0)
+    edit(mut s, .Folder, "Projects")
+    perform(mut s, .Close)
+    assert s.target.is_empty() && s.folder.is_empty()
+    show(mut s, .Target)
+    select_item(mut s, .Device, 0)
+    perform(mut s, .Full)
+    s.choice.expiry = 4999
+    s.choice.confirmation = "expired"
+    s.now_ms = 5000
+    perform(mut s, .AcceptFull)
+    assert s.mode == "auto" && s.target.is_empty()
+    perform(mut s, .Close)
+    perform(mut s, .SaveTarget)
+    assert s.target == "abc"
+    s.devices[0].connectionId = "second"
+    s.request_id = "request"
+    s.draft = "keep this"
+    send_draft(mut s)
+    assert s.sheet == .Target && !s.sending && s.draft == "keep this"
+    for cmd in s.outbox { assert cmd.kind != "send" && cmd.kind != "create" }
+}
+
+test "questions preserve commas and multi-step answers, without automatically sending" {
+    let s = example()
+    let h = History { messages: [Message { id: 4, role: "assistant", text: "", answerable: true, questionId: 44,
+        questionItems: [Question { title: "Cities", multiple: true, choices: [Choice { label: "Kyiv" }, Choice { label: "Paris, France" }] }] }] }
+    sync_form(mut s, h)
+    toggle_answer(mut s, 0)
+    toggle_answer(mut s, 1)
+    answer_step(mut s, true)
+    assert s.draft == "Kyiv, Paris, France" && s.answers.len() == 2 && s.reply_id == 44
+    assert s.outbox.is_empty()
+    h.messages[0].id = 5
+    h.messages[0].questionItems.push(Question { title: "When", choices: [Choice { label: "May" }] })
+    sync_form(mut s, h)
+    toggle_answer(mut s, 0)
+    answer_step(mut s, true)
+    assert s.form.step == 1
+    toggle_answer(mut s, 0)
+    answer_step(mut s, true)
+    assert s.draft == "Cities — Kyiv\nWhen — May" && s.answers.is_empty()
+}
+
+test "reopening a restored draft after creating its thread cannot duplicate a message" {
+    let s = example()
+    edit(mut s, .Draft, "Send this once")
+    navigate(mut s, .Settings)
+    navigate(mut s, .Home)
+    assert s.draft == "Send this once" && s.drafts.is_empty()
+    s.sending = true
+    receive(mut s, Command { kind: "create" }, Event { kind: "create", seq: 1, thread: "", id: "", status: 200, payload: "{\"id\":\"new\"}" })
+    receive(mut s, Command { kind: "send" }, Event { kind: "send", seq: 2, thread: "new", id: "", status: 200, payload: "{}" })
+    perform(mut s, .New)
+    assert s.draft.is_empty() && s.files.is_empty()
+}
+
+test "refresh cannot replace an unrelated thread or pull the reader away from older messages" {
+    let s = example()
+    s.page = .Thread
+    s.current = History { thread: Thread { id: "a", lastMessageId: 12 } }
+    s.follow = false
+    s.bottom = false
+    apply_history(mut s, History { thread: Thread { id: "b" } }, 0)
+    assert s.current.thread.id == "a"
+    apply_history(mut s, History { thread: Thread { id: "a", lastMessageId: 13 } }, 0)
+    assert !s.bottom && s.current.thread.lastMessageId == 13
+}
+
+test "sign out drops all private data and aborts outstanding recordings" {
+    let s = example()
+    s.draft = "private"
+    s.toy_text = "private"
+    s.files.push("private")
+    s.waiting_mic = true
+    fetch(mut s, "devices")
+    sign_out(mut s)
+    assert !s.session.authenticated && s.session.user.id == 0 && s.page == .Login
+    assert s.draft.is_empty() && s.toy_text.is_empty() && s.files.is_empty() && s.pending.is_empty() && s.threads.items.is_empty()
+    assert s.native is .Some(.CancelVoice)
+}

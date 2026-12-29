@@ -1,0 +1,382 @@
+namespace chat
+
+fn dismiss(mut s: State) {
+    s.error = ""
+    if s.sheet == .ScheduleThread { s.sheet = .Schedule; return }
+    if s.sheet == .FullAccess { s.sheet = .Target; s.choice.confirmation = ""; return }
+    if s.sheet == .Target { s.choice = Target {} }
+    if s.sheet != .None { s.sheet = .None; return }
+    if s.drawer { s.drawer = false; return }
+    if s.recorded { s.native = .Some(.CancelVoice); return }
+    if s.page == .Computers { navigate(mut s, .Settings) }
+    else if s.page == .Kashka { navigate(mut s, .Home) }
+}
+
+fn show(mut s: State, sheet: Sheet) {
+    if s.checking { return }
+    if sheet == s.sheet { dismiss(mut s); return }
+    s.error = ""
+    s.sheet = sheet
+    if sheet == .Search {
+        s.query = ""
+        s.open_after_search = false
+        s.matches = PageOfThreads {}
+        s.preview = History {}
+        s.selected = 0
+        s.next_focus = "search"
+        search(mut s, 0)
+    } else if sheet == .Zone {
+        s.zone_search = ""
+        s.next_focus = "zone"
+        fetch(mut s, "zones")
+    } else if sheet == .Target {
+        s.choice = Target { id: s.target.clone(), folder: s.folder.clone(), connection: s.connection.clone() }
+        fetch(mut s, "devices")
+    } else if sheet == .Connect { fetch(mut s, "companion") }
+}
+
+fn edit(mut s: State, field: Field, move value: str) {
+    match field {
+        .Draft => {
+            if !s.sending {
+                if s.draft != value { s.answers.clear() }
+                s.draft = move value
+                s.request_id = ""
+                s.failure = false
+            }
+        }
+        .Toy => { if !s.sending { s.toy_text = move value; s.request_id = "" } }
+        .Query => {
+            s.query = move value
+            s.open_after_search = false
+            s.due_search = s.now_ms + 175
+            s.searching = true
+        }
+        .Zone => {
+            s.zone_search = move value
+            request(mut s, Command { kind: "zones", text: s.zone_search.clone() })
+        }
+        .Folder => { s.choice.folder = move value; s.choice.confirmation = "" }
+        .Name => s.device_name = move value
+        .Title => s.plan.title = move value
+        .Date => s.plan.stamp = move value
+        .Prompt => s.plan.prompt = move value
+        .Interval => s.interval = move value
+    }
+}
+
+fn thread_name(s: State, id: str) -> str {
+    for t in s.threads.items { if t.id == id { return t.title.clone() } }
+    if s.current.thread.id == id { return s.current.thread.title.clone() }
+    tr(s, "Conversation", "Диалог", "Діалог")
+}
+
+fn select_item(mut s: State, item: Item, i: u64) {
+    match item {
+        .Thread => {
+            if i >= s.threads.items.len() { return }
+            let t = s.threads.items[i].clone()
+            open_thread(mut s, t.id, t.title)
+        }
+        .Match => {
+            if s.searching || i >= s.matches.items.len() { return }
+            let t = s.matches.items[i].clone()
+            open_thread(mut s, t.id, t.title)
+        }
+        .Preview => {
+            if i >= s.matches.items.len() { return }
+            s.selected = i
+            request(mut s, Command { kind: "preview", thread: s.matches.items[i].id.clone() })
+        }
+        .Note => {
+            if i >= s.notes.items.len() { return }
+            s.selected_note = s.notes.items[i].id
+            s.sheet = .DeleteNote
+        }
+        .Schedule | .OpenScheduled => {
+            if i >= s.plans.len() { return }
+            let id = s.plans[i].threadId.clone()
+            let title = thread_name(s, id)
+            open_thread(mut s, id, title)
+        }
+        .EditSchedule => {
+            if i >= s.plans.len() { return }
+            s.plan = s.plans[i].clone()
+            s.interval = if s.plan.intervalMinutes == 0 { "" } else { "${s.plan.intervalMinutes}" }
+            s.sheet = .Schedule
+        }
+        .PickThread => {
+            if i >= s.threads.items.len() { return }
+            s.plan.threadId = s.threads.items[i].id.clone()
+            s.sheet = .Schedule
+        }
+        .Pause => {
+            if i >= s.plans.len() || s.progress { return }
+            s.progress = true
+            request(mut s, Command { kind: "pause", id: s.plans[i].id.clone(), enabled: !s.plans[i].enabled })
+        }
+        .DeleteSchedule => {
+            if i >= s.plans.len() { return }
+            s.plan = s.plans[i].clone()
+            s.sheet = .DeleteSchedule
+        }
+        .Device => {
+            if i >= s.devices.len() || !s.devices[i].online { return }
+            s.choice = Target { id: s.devices[i].id.clone(), connection: s.devices[i].connectionId.clone() }
+        }
+        .DeviceMenu => {
+            if i >= s.devices.len() { return }
+            s.editing_device = s.devices[i].id.clone()
+            s.device_name = s.devices[i].name.clone()
+            s.sheet = .DeviceMenu
+        }
+        .Zone => {
+            if i >= s.zones.len() { return }
+            let zone = s.zones[i].clone()
+            set_zone(mut s, zone)
+        }
+        .Copy => {
+            if i < s.current.messages.len() { s.clipboard = s.current.messages[i].text.clone() }
+        }
+        .Fork => {
+            if i >= s.current.messages.len() || s.progress { return }
+            s.progress = true
+            request(mut s, Command { kind: "fork", thread: s.current.thread.id.clone(), number: s.current.messages[i].id })
+        }
+        .DropFile => {
+            if s.sending { return }
+            let _ = try { s.files.remove(i)? } catch { _ => return }
+            s.request_id = ""
+        }
+        .Toy => {
+            if i >= s.toy_threads.items.len() || s.sending { return }
+            if s.recorded || s.waiting_mic { s.native = .Some(.CancelVoice) }
+            s.toy_text = ""
+            s.toy = ToyChat { id: s.toy_threads.items[i].id.clone() }
+            request(mut s, Command { kind: "kashka", thread: s.toy.id.clone() })
+            s.sheet = .None
+        }
+        .Expand => s.expanded = if s.expanded == i { 0 } else { i }
+    }
+}
+
+fn full_warning(mut s: State) {
+    if s.choice.id.is_empty() { return }
+    s.sheet = .FullAccess
+    s.choice.confirmation = ""
+    s.accept_at = 0
+    request(mut s, Command { kind: "full-access", id: s.choice.id.clone() })
+}
+
+fn save_target(mut s: State, full: bool) {
+    for device in s.devices {
+        if !device.online || device.id != s.choice.id || device.connectionId != s.choice.connection { continue }
+        if full && (!device.fullEnabled || s.sheet != .FullAccess || s.accept_at != 0 || s.choice.expiry <= s.now_ms || s.choice.confirmation.is_empty()) { return }
+        if !full && !device.autoEnabled { return }
+        s.target = device.id.clone()
+        s.connection = device.connectionId.clone()
+        s.folder = s.choice.folder.trim()
+        s.mode = if full { "full" } else { "auto" }
+        s.confirmation = if full { s.choice.confirmation.clone() } else { "" }
+        s.grant_expiry = if full { s.choice.expiry } else { 0 }
+        s.choice = Target {}
+        s.sheet = .None
+        s.request_id = ""
+        return
+    }
+}
+
+fn perform(mut s: State, a: Action) {
+    match a {
+        .Noop => {}
+        .CancelReply => { reset_reply(mut s); s.request_id = "" }
+        .PreviousResult => { if s.selected > 0 { select_item(mut s, .Preview, s.selected - 1) } }
+        .NextResult => { if s.selected + 1 < s.matches.items.len() { select_item(mut s, .Preview, s.selected + 1) } }
+        .ToggleSide => s.folded = !s.folded
+        .ToggleDrawer => s.drawer = !s.drawer
+        .Close => dismiss(mut s)
+        .Login => { if !s.signing { login_request(mut s, "login") } }
+        .Resume => login_request(mut s, "resume")
+        .CancelLogin => login_request(mut s, "cancel")
+        .Logout => { if !s.sending { login_request(mut s, "logout") } }
+        .Telegram => {
+            s.sheet = .None
+            request(mut s, Command { kind: "telegram", text: s.session.bot.clone() })
+        }
+        .Website => {
+            s.sheet = .None
+            request(mut s, Command { kind: "website", thread: if s.page == .Thread { s.current.thread.id.clone() } else { "" } })
+        }
+        .New => {
+            if s.sending { return }
+            s.mode = "auto"
+            s.confirmation = ""
+            s.target = ""
+            s.connection = ""
+            s.folder = ""
+            navigate(mut s, .Home)
+        }
+        .Send | .ToySend | .Retry => send_draft(mut s)
+        .Stop => {
+            if !busy(s, "stop") { request(mut s, Command { kind: "stop", thread: s.current.thread.id.clone() }) }
+        }
+        .More => {
+            if !busy(s, "threads") { request(mut s, Command { kind: "threads", offset: s.threads.nextOffset }) }
+        }
+        .MoreNotes => {
+            if !busy(s, "memories") { request(mut s, Command { kind: "memories", offset: s.notes.nextOffset ?? 0 }) }
+        }
+        .MoreMatches => { if !s.searching { search(mut s, s.matches.nextOffset) } }
+        .MoreMessages => { if !busy(s, "history") { sync_history(mut s, s.current.olderCursor) } }
+        .MoreToys => { if !busy(s, "toys") { request(mut s, Command { kind: "toys", offset: s.toy_threads.nextOffset }) } }
+        .SearchEnter => {
+            if s.searching {
+                s.open_after_search = true
+                if s.due_search != 0 { search(mut s, 0) }
+            } else { select_item(mut s, .Match, s.selected) }
+        }
+        .Dark => {
+            s.dark = !s.dark
+            s.burgundy = false
+            s.saved_dark = s.dark
+            s.sheet = .None
+        }
+        .Burgundy => { if !s.burgundy { s.saved_dark = s.dark }; s.burgundy = true; s.dark = true }
+        .Standard => { if s.burgundy { s.dark = s.saved_dark }; s.burgundy = false }
+        .Streaming => update_setting(mut s, "streaming", "", !s.settings.streaming)
+        .Memory => update_setting(mut s, "memoryEnabled", "", !s.settings.memoryEnabled)
+        .ChooseZone => { let zone = s.clock.zone.clone(); set_zone(mut s, zone) }
+        .DismissZone => s.dismissed_zone = true
+        .ClearZone => set_zone(mut s, "")
+        .Back => { if s.page == .Computers { navigate(mut s, .Settings) } else { navigate(mut s, .Home) } }
+        .Cloud => { s.target = ""; s.connection = ""; s.folder = ""; s.mode = "auto"; s.confirmation = ""; s.sheet = .None; s.choice = Target {}; s.request_id = "" }
+        .AddOther => fetch(mut s, "installCompanion")
+        .Connect => {
+            if s.sheet != .Connect || busy(s, "companion") { return }
+            s.sheet = .None
+            fetch(mut s, if s.helper_installed { "launchCompanion" } else { "installCompanion" })
+        }
+        .Rename => {
+            if s.device_name.trim().is_empty() || s.progress { return }
+            s.progress = true
+            request(mut s, Command { kind: "rename", id: s.editing_device.clone(), text: s.device_name.trim() })
+        }
+        .Revoke => {
+            if s.progress { return }
+            s.progress = true
+            request(mut s, Command { kind: "revoke", id: s.editing_device.clone() })
+        }
+        .Full => full_warning(mut s)
+        .AcceptFull => save_target(mut s, true)
+        .SaveTarget => save_target(mut s, false)
+        .File | .Voice | .CancelVoice => { if !s.sending { s.native = .Some(a) } }
+
+        .ClearError => s.error = ""
+        .DismissNotice => s.notice = ""
+        .SaveSchedule => save_schedule(mut s)
+        .DeleteSchedule => {
+            if s.progress { return }
+            s.progress = true
+            request(mut s, Command { kind: "deleteSchedule", id: s.plan.id.clone() })
+        }
+        .NewSchedule => {
+            s.plan = Schedule { threadId: if s.page == .Thread { s.current.thread.id.clone() } else { "" }, stamp: s.clock.next.clone() }
+            s.interval = ""
+            s.sheet = .Schedule
+        }
+        .Forget => {
+            if s.selected_note == 0 || s.progress { return }
+            s.progress = true
+            request(mut s, Command { kind: "forget", number: s.selected_note })
+        }
+        .Fork | .Compact => {
+            if s.progress { return }
+            s.progress = true
+            s.sheet = .None
+            request(mut s, Command { kind: if a == .Fork { "fork" } else { "compact" }, thread: s.current.thread.id.clone() })
+        }
+        .Refresh => {
+            refresh(mut s)
+            if s.page == .Thread { sync_history(mut s, 0) }
+            if s.page == .Computers { fetch(mut s, "companion") }
+            s.error = ""
+        }
+        .ToyNew => {
+            if s.recorded || s.waiting_mic { s.native = .Some(.CancelVoice) }
+            if !s.sending { s.toy = ToyChat {}; s.toy_text = ""; s.request_id = ""; s.sheet = .None }
+        }
+        .ToySpeech => s.speech = !s.speech
+        .Passkeys => { s.sheet = .None; fetch(mut s, "passkeySettings") }
+        .ScrollEnd => s.bottom = true
+        .Language => show(mut s, .Language)
+        .PickToday => s.plan.stamp = s.clock.next.clone()
+        .ConfirmUpdate => {
+            for d in s.devices {
+                if d.id == s.editing_device && !d.connectionId.is_empty() && !d.busy {
+                    request(mut s, Command { kind: "update", id: d.id.clone(), mode: s.option_text.clone(), text: d.connectionId.clone() })
+                    s.sheet = .None
+                    break
+                }
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Do(a) => perform(mut s, a)
+        .Go(page) => navigate(mut s, page)
+        .Show(sheet) => show(mut s, sheet)
+        .Select(item, i) => select_item(mut s, item, i)
+        .Edit(field, value) => edit(mut s, field, move value)
+        .Language(lang) => update_setting(mut s, "language", lang, false)
+        .Suggest(text) => {
+            if !s.sending {
+                reset_reply(mut s)
+                s.draft = move text
+                s.request_id = ""
+                s.next_focus = "draft"
+            }
+        }
+        .Answer(id, answer) => {
+            if !s.sending {
+                reset_reply(mut s)
+                s.draft = move answer
+                s.request_id = ""
+                s.reply_id = id
+                s.browser_reply = false
+                s.next_focus = "draft"
+            }
+        }
+        .Pick(index) => toggle_answer(mut s, index)
+        .Step(next) => answer_step(mut s, next)
+        .Custom(value) => {
+            let n = s.form.step
+            if !s.sending && n < s.form.items.len() {
+                if !s.form.items[n].multiple { s.form.chosen[n].clear() }
+                s.form.custom[n] = move value
+            }
+        }
+        .Browser(id, open) => {
+            if open { request(mut s, Command { kind: "website", thread: s.current.thread.id.clone(), number: id }) }
+            else {
+                reset_reply(mut s)
+                s.reply_id = id
+                s.browser_reply = true
+                s.request_id = ""
+                s.next_focus = "draft"
+            }
+        }
+        .Update(component) => { s.option_text = move component; s.sheet = .ConfirmUpdate }
+        .Link(id) => {
+            for m in s.current.messages {
+                for file in m.attachments {
+                    if file.id == id {
+                        request(mut s, Command { kind: "download", thread: s.current.thread.id.clone(), id: id.clone(), text: file.name.clone() })
+                    }
+                }
+            }
+        }
+    }
+    move cmds
+}

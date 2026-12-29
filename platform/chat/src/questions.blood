@@ -1,0 +1,128 @@
+namespace chat
+
+fn reset_reply(mut s: State) {
+    s.reply_id = 0
+    s.answers.clear()
+    s.browser_reply = false
+}
+
+fn sync_form(mut s: State, history: History) {
+    for m in history.messages {
+        if !m.answerable || m.questionItems.is_empty() { continue }
+        if s.form.message == m.id { return }
+        let form = Form { message: m.id, question: m.questionId, items: m.questionItems.clone() }
+        let saved = m.questionProgress
+        if saved.step < form.items.len() { form.step = saved.step }
+        for i in 0u64..form.items.len() {
+            let picks: Vec<u64> = []
+            if i < saved.selected.len() {
+                for value in saved.selected[i] {
+                    if value < form.items[i].choices.len() { picks.push(value) }
+                }
+            }
+            form.chosen.push(move picks)
+            form.custom.push(if i < saved.custom.len() { saved.custom[i].clone() } else { "" })
+        }
+        s.form = move form
+        return
+    }
+    s.form = Form {}
+}
+
+fn answered(form: Form) -> bool {
+    if form.step >= form.items.len() { return false }
+    !form.chosen[form.step].is_empty() || !form.custom[form.step].trim().is_empty()
+}
+
+fn toggle_answer(mut s: State, index: u64) {
+    let n = s.form.step
+    if s.sending || n >= s.form.items.len() || index >= s.form.items[n].choices.len() { return }
+    if s.form.items[n].multiple {
+        for i in 0u64..s.form.chosen[n].len() {
+            if s.form.chosen[n][i] == index {
+                let _ = try { s.form.chosen[n].remove(i)? } catch { _ => return }
+                return
+            }
+        }
+    } else {
+        s.form.chosen[n].clear()
+        s.form.custom[n] = ""
+    }
+    s.form.chosen[n].push(index)
+}
+
+fn answer_step(mut s: State, next: bool) {
+    if s.sending || s.form.items.is_empty() { return }
+    if !next { if s.form.step > 0 { s.form.step -= 1 }; return }
+    if !answered(s.form) { return }
+    if s.form.step + 1 < s.form.items.len() { s.form.step += 1; return }
+    let text = ""
+    let values: Vec<str> = []
+    let batch = s.form.items.len() > 1
+    for i in 0u64..s.form.items.len() {
+        let item = s.form.items[i]
+        let parts: Vec<str> = []
+        for index in s.form.chosen[i] {
+            if index < item.choices.len() { parts.push(item.choices[index].label.clone()) }
+        }
+        let written = s.form.custom[i].trim()
+        if !written.is_empty() { parts.push(move written) }
+        if parts.is_empty() { s.form.step = i; return }
+        if i != 0 { text.push("\n") }
+        if batch { text.push(item.title); text.push(" — ") }
+        for j in 0u64..parts.len() {
+            if j != 0 { text.push(", ") }
+            text.push(parts[j])
+        }
+        if !batch && item.multiple { values = move parts }
+    }
+    s.answers = move values
+    s.draft = move text
+    s.reply_id = s.form.question
+    s.browser_reply = false
+    s.request_id = ""
+    s.next_focus = "draft"
+}
+
+fn question_card(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    let n = s.form.step
+    if n >= s.form.items.len() { return }
+    let item = s.form.items[n]
+    let count = s.form.items.len()
+    let style = box_style(mut v, p.base, p.line, 16.0)
+    v.col_at("question", n, ui.Box { style, pad: ui.Insets.all(15.0), gap: 11.0 }) { mut v =>
+        if count > 1 { small(mut v, "step", "${n+1} / $count", p.muted) }
+        let heading = font(mut v, p.ink, 15.0, ui.FACE_SEMIBOLD)
+        v.text_box("title", item.title, .Fill, .Hug, heading)
+        if item.multiple { small(mut v, "tip", tr(s, "Choose one or more","Можно выбрать несколько","Можна вибрати кілька"), p.muted) }
+        for i in 0u64..item.choices.len() {
+            let choice = item.choices[i]
+            let selected = false
+            for picked in s.form.chosen[n] { if picked == i { selected = true; break } }
+            let st = tile(mut v, p, selected, 10.0)
+            v.row_ix(i, ui.Box { style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(10.0) }) { mut v =>
+                v.on_click(.Pick(i))
+                if selected { glyph(s, mut v, "CircleCheck", 18.0) }
+                else { dot(mut v, "dot", p.edge, 8.0) }
+                v.col("option", ui.Box { gap: 3.0 }) { mut v =>
+                    paragraph(mut v, "label", choice.label, if selected { p.link } else { p.ink }, 14.0)
+                    if !choice.description.is_empty() { paragraph(mut v, "detail", choice.description, p.muted, 13.0) }
+                }
+            }
+        }
+        let field = v.style(ui.Style { color: .Some(p.ink), bg: .Some(p.surface), radius: 10.0, pad: ui.Insets.xy(10.0,0.0),
+            caret_ink: .Some(p.accent), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+        v.field("custom", tr(s,"Other answer","Свой ответ","Власна відповідь"), s.form.custom[n], ui.FieldSpec { style: field, h: .Fixed(37.0) }) { move value =>
+            Msg.Custom(move value)
+        }
+        v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if n > 0 { icon_button(s, mut v, "back", "ChevronLeft", tr(s,"Back","Назад","Назад"), .Plain, 34.0, .Step(false)) }
+            spring(mut v)
+            if answered(s.form) {
+                let title = if n + 1 < count { tr(s,"Next","Далее","Далі") } else { tr(s,"Add to draft","Вставить ответ","Вставити відповідь") }
+                action(s, mut v, "next", title, .Blue, .Step(true))
+            }
+        }
+    }
+}

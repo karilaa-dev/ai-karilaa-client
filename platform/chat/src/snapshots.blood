@@ -1,0 +1,87 @@
+namespace chat
+
+// A separate developer entry point. The installed program only uses API data.
+fn example() -> State {
+    let s = State { page: .Home, lang: "ru", has_settings: true,
+        session: Session { authenticated: true, bot: "karilaa_bot", user: Profile { id: 42, name: "Alice Morgan", username: "alice_m" } },
+        clock: Clock { zone: "America/Los_Angeles", now: "11:20", hour: 11, offset: "UTC-8", next: "2026-12-30 12:20" } }
+    let titles = ["Planning the autumn trip", "Weekly grocery list", "Trip budget spreadsheet", "Compare two laptop options", "Birthday gift ideas",
+        "Fix the bike brakes", "Notes from the meeting", "Plan a weekend away", "Recipes", "Study plan", "Garden tools"]
+    let times = ["11:16", "8:20", "6:32", "18:15", "1:43", "27.12", "26.12", "23.12", "19.12", "10.12", "30.11"]
+    let previews = ["Done — I've added the route notes and a preview of the map. The second day is the longest, about 14 km with 600 m of climbing.",
+        "The list is ready.", "Saved for later.", "For frequent travel the 14-inch wins on weight."]
+    for i in 0u64..titles.len() {
+        s.threads.items.push(Thread { id: "example-$i", title: titles[i].clone(), stamp: times[i].clone(), unread: i == 3,
+            group: if i < 3 { 0 } else if i < 5 { 1 } else if i < 8 { 2 } else { 3 },
+            preview: if i < 4 { previews[i].clone() } else { "Saved for later." } })
+    }
+    s
+}
+
+pub fn capture(args: Vec<str>) -> u8 needs { std.sys.Fs, std.os.Libc, ui.WindowHost } {
+        if args.len() < 2 { return 1 }
+        let s = example()
+        let page = args[0]
+        let compact = args.len() >= 3 && args[2] == "compact"
+        s.dark = compact || page == "dark"
+        if page == "thread" || page == "actions" {
+            s.page = .Thread
+            s.current.thread = s.threads.items[0].clone()
+            s.current.messages = [
+                Message { id: 1, role: "user", text: "Can you put together a short packing list for a week in the mountains?", stamp: "11:01" },
+                Message { id: 2, role: "assistant", text: "The list is ready.", canFork: true, stamp: "11:02",
+                    blocks: [Block { kind: "text", text: "Here's a starting point for a week away.\n\n•  Waterproof jacket and warm layers\n•  Comfortable walking shoes\n•  Water bottle and a small daypack" }],
+                    cards: [Block { kind: "heading", text: "Pack by weather" }, Block { kind: "header", cells: ["Item","Why"] },
+                        Block { kind: "row", cells: ["Rain shell","Frequent showers"] }, Block { kind: "row", cells: ["Fleece","Cold mornings"] },
+                        Block { kind: "suggestion", text: "Add a checklist", value: "Create a checklist" }] },
+                Message { id: 3, role: "user", text: "Great. Also attach the route preview please.", stamp: "11:14" },
+                Message { id: 4, role: "assistant", text: "Done — I've added the route notes and a preview of the map.", stamp: "11:16" }
+            ]
+            if page == "actions" { s.sheet = .ThreadMenu }
+        }
+        if page == "kashka" { s.page = .Kashka }
+        if page == "settings" { s.page = .Settings }
+        if page == "computers" { s.page = .Computers }
+        if page == "plans" { s.page = .Schedules }
+        if page == "memory" {
+            s.page = .Memories
+            s.notes = Notes { total: 3, items: [Note { id: 1, date: "2026-08-01", topic: "food", text: "Prefers quiet mountain trails and vegetarian meals." },
+                Note { id: 2, date: "2026-08-02", topic: "travel", text: "Usually travels with a carry-on only." },
+                Note { id: 3, date: "2026-08-03", topic: "travel", text: "Travel note 2: bring a waterproof layer for autumn walks." }] }
+        }
+        if page == "account" { s.sheet = .Account }
+        if page == "toy" { s.sheet = .Toys }
+        if page == "search" {
+            s.sheet = .Search
+            s.matches = s.threads.clone()
+            s.preview = History { thread: s.threads.items[0].clone(), messages: [
+                Message { role: "user", text: "What should we pack on our trip?" },
+                Message { role: "assistant", text: "Take hiking boots and an insulated jacket. There is a chance of showers on the second day." }
+            ] }
+        }
+        if page == "zone" {
+            s.page = .Settings
+            s.sheet = .Zone
+            s.zones = ["America/New_York", "Asia/Tokyo", "Europe/Rome", "Europe/Kyiv", "Europe/Moscow", "Europe/Madrid", "Europe/Warsaw"]
+        }
+        if page == "schedule" { s.page = .Schedules; perform(mut s, .NewSchedule) }
+        if page == "connect" { s.page = .Computers; s.sheet = .Connect }
+        if page == "target" || page == "full" {
+            s.sheet = .Target
+            s.devices = [Device { id: "pc", connectionId: "a", name: "Work MacBook", platform: "macos", online: true, defaultFolder: "~/Projects", fullEnabled: true, autoEnabled: true }]
+            select_item(mut s, .Device, 0)
+            if page == "full" { s.sheet = .FullAccess; s.choice.confirmation = "example"; s.choice.expiry = 30000 }
+        }
+        if page == "error" { s.error = tr(s,"Could not send.","Не удалось отправить сообщение.","Не вдалося надіслати повідомлення."); s.failure = true }
+        if page == "login" { s.page = .Login }
+        if page == "sidebar" { s.drawer = true }
+        if page == "burgundy" { s.burgundy = true; s.dark = true }
+        if args.len() > 3 { s.lang = args[3].clone() }
+        render(move s, args[1], if compact { 390.0 } else { 1280.0 }, if compact { 844.0 } else { 800.0 })
+}
+
+namespace chat.gallery
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } { chat.capture(std.os.args()) }
+}

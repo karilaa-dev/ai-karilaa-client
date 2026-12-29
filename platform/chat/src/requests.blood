@@ -1,0 +1,236 @@
+namespace chat
+
+fn busy(s: State, kind: str) -> bool {
+    for cmd in s.pending { if cmd.kind == kind { return true } }
+    false
+}
+
+fn replaceable(kind: str) -> bool {
+    kind == "threads" || kind == "history" || kind == "preview" || kind == "search" || kind == "devices" ||
+        kind == "settings" || kind == "memories" || kind == "schedules" || kind == "toys" || kind == "kashka" ||
+        kind == "avatar" || kind == "clock" || kind == "zones"
+}
+
+fn request(mut s: State, move cmd: Command) {
+    // A cancelled lookup may still be queued in the pipe. Its old sequence
+    // cannot update the active account, query, or conversation.
+    if replaceable(cmd.kind) {
+        for i in 0u64..s.pending.len() {
+            if s.pending[i].kind == cmd.kind {
+                let _ = try { s.pending.remove(i)? } catch { _ => return }
+                break
+            }
+        }
+    }
+    s.sequence += 1
+    cmd.seq = s.sequence
+    s.pending.push(cmd.clone())
+    s.outbox.push(move cmd)
+}
+
+fn fetch(mut s: State, kind: str) { request(mut s, Command { kind: kind.clone() }) }
+
+fn login_request(mut s: State, kind: str) {
+    if s.recorded || s.waiting_mic || busy(s, "transcribe") { s.native = .Some(.CancelVoice) }
+    s.outbox.clear()
+    s.pending.clear()
+    s.error = ""
+    s.signing = kind == "login"
+    s.checking = kind == "resume" || kind == "logout"
+    s.sheet = .None
+    fetch(mut s, kind)
+}
+
+fn needs_computers(s: State) -> bool {
+    s.page == .Computers || s.sheet == .Target || s.sheet == .FullAccess || (s.page == .Home && !s.target.is_empty())
+}
+
+fn refresh(mut s: State) {
+    s.next_refresh = s.now_ms + 18000
+    fetch(mut s, "threads")
+    if needs_computers(s) { fetch(mut s, "devices") }
+    if !s.settings_busy { fetch(mut s, "settings") }
+    if s.page == .Schedules { fetch(mut s, "schedules") }
+    if s.page == .Memories { fetch(mut s, "memories") }
+    if s.page == .Kashka { fetch(mut s, "toys") }
+}
+
+fn sync_history(mut s: State, before: u64) {
+    if s.current.thread.id.is_empty() { return }
+    request(mut s, Command { kind: "history", thread: s.current.thread.id.clone(), offset: before })
+    s.next_history = s.now_ms + 9000
+}
+
+fn search(mut s: State, offset: u64) {
+    s.due_search = 0
+    s.searching = true
+    request(mut s, Command { kind: "search", text: s.query.trim(), offset })
+}
+
+fn notify(mut s: State, text: str) {
+    s.notice = text.clone()
+    s.dismiss_at = s.now_ms + 3500
+}
+
+fn tick(mut s: State, now: u64) -> bool {
+    s.now_ms = now
+    let dirty = false
+    if s.dismiss_at > 0 && now >= s.dismiss_at {
+        s.notice = ""
+        s.dismiss_at = 0
+        dirty = true
+    }
+    if s.accept_at > 0 && s.accept_at <= now { s.accept_at = 0; dirty = true }
+    if s.sheet == .FullAccess && !s.choice.confirmation.is_empty() && now >= s.choice.expiry {
+        s.choice.confirmation = ""
+        s.error = tr(s,"Confirmation expired. Try again.","Подтверждение истекло. Попробуйте ещё раз.","Час підтвердження минув. Спробуйте ще раз.")
+        dirty = true
+    }
+    if !s.session.authenticated || s.checking { return dirty }
+    if now >= s.next_clock { fetch(mut s, "clock"); s.next_clock = now + 60000 }
+    if s.sheet == .Search && s.due_search != 0 && now >= s.due_search { search(mut s, 0); dirty = true }
+    if now >= s.next_refresh {
+        s.next_refresh = now + 18000
+        if !busy(s, "threads") && s.threads.items.len() <= 40 { fetch(mut s, "threads") }
+        if needs_computers(s) && !busy(s, "devices") { fetch(mut s, "devices") }
+        if !busy(s, "settings") && !s.settings_busy { fetch(mut s, "settings") }
+        if s.page == .Schedules && s.sheet == .None { fetch(mut s, "schedules") }
+    }
+    if s.page == .Thread && now >= s.next_history && !s.sending && !busy(s, "history") {
+        sync_history(mut s, 0)
+    }
+    if s.recorded && now >= s.record_start + 600000 { s.native = .Some(.Voice) }
+    dirty
+}
+
+fn store_draft(mut s: State) {
+    if s.page != .Thread && s.page != .Home { return }
+    let key = s.current.thread.id.clone()
+    for i in 0u64..s.drafts.len() {
+        if s.drafts[i].id == key {
+            let _ = try { s.drafts.remove(i)? } catch { _ => return }
+            break
+        }
+    }
+    if !s.draft.is_empty() || !s.files.is_empty() {
+        s.drafts.push(LocalDraft { id: key, text: s.draft.clone(), files: s.files.clone(),
+            reply: s.reply_id, browser: s.browser_reply, answers: s.answers.clone(), request: s.request_id.clone() })
+    }
+    s.draft = ""
+    s.files.clear()
+}
+
+fn restore_draft(mut s: State) {
+    s.request_id = ""
+    s.failure = false
+    reset_reply(mut s)
+    s.form = Form {}
+    s.expanded = 0
+    for i in 0u64..s.drafts.len() {
+        if s.drafts[i].id == s.current.thread.id {
+            let draft = try { s.drafts.remove(i)? } catch { _ => return }
+            s.draft = draft.text.clone()
+            s.files = draft.files.clone()
+            s.reply_id = draft.reply
+            s.browser_reply = draft.browser
+            s.answers = draft.answers.clone()
+            s.request_id = draft.request.clone()
+            return
+        }
+    }
+}
+
+fn navigate(mut s: State, page: Page) {
+    if s.sending || s.checking { return }
+    if s.waiting_mic || s.recorded { s.native = .Some(.CancelVoice) }
+    store_draft(mut s)
+    s.sheet = .None
+    s.drawer = false
+    s.error = ""
+    s.page = page
+    s.loading = false
+    if page == .Home {
+        s.current = History {}
+        restore_draft(mut s)
+        s.next_focus = "draft"
+    } else if page == .Memories { fetch(mut s, "memories") }
+    else if page == .Schedules { fetch(mut s, "schedules") }
+    else if page == .Computers { fetch(mut s, "devices"); fetch(mut s, "companion") }
+    else if page == .Settings { fetch(mut s, "settings") }
+    else if page == .Kashka { fetch(mut s, "toys") }
+}
+
+fn open_thread(mut s: State, id: str, title: str) {
+    if s.sending || id.is_empty() || s.checking { return }
+    navigate(mut s, .Thread)
+    s.current = History { thread: Thread { id: id.clone(), title: title.clone() } }
+    restore_draft(mut s)
+    s.loading = true
+    s.bottom = true
+    sync_history(mut s, 0)
+}
+
+fn send_content(mut s: State) {
+    if s.page == .Kashka {
+        request(mut s, Command { kind: "toySend", thread: s.toy.id.clone(), id: s.request_id.clone(),
+            text: s.toy_text.trim(), number: s.toy.revision })
+    } else if s.current.thread.id.is_empty() {
+        if !s.target.is_empty() {
+            let valid = false
+            for d in s.devices {
+                if d.id == s.target && d.online && d.connectionId == s.connection {
+                    valid = if s.mode == "full" { d.fullEnabled && !s.confirmation.is_empty() && s.now_ms < s.grant_expiry } else { d.autoEnabled }
+                }
+            }
+            if !valid {
+                s.sending = false
+                show(mut s, .Target)
+                s.error = tr(s, "Reselect the computer and access level.", "Выберите компьютер и уровень доступа ещё раз.", "Оберіть комп’ютер і рівень доступу ще раз.")
+                return
+            }
+        }
+        request(mut s, Command { kind: "create", id: s.target.clone(), extra: s.folder.trim(),
+            text: s.confirmation.clone(), mode: s.mode.clone() })
+        s.confirmation = ""
+        s.mode = "auto"
+    } else {
+        request(mut s, Command { kind: "send", thread: s.current.thread.id.clone(), id: s.request_id.clone(),
+            text: s.draft.trim(), files: s.files.clone(), number: s.reply_id, answers: s.answers.clone(), mode: if s.browser_reply { "browser" } else { "" } })
+    }
+}
+
+fn send_draft(mut s: State) {
+    if s.sending || s.recorded || !s.session.authenticated || s.checking { return }
+    if s.page == .Kashka {
+        if s.toy_text.trim().is_empty() { return }
+    } else if (s.page != .Thread && s.page != .Home) || (s.draft.trim().is_empty() && s.files.is_empty()) { return }
+    if s.reply_id != 0 && !s.files.is_empty() && s.page == .Thread {
+        s.error = tr(s, "Send attachments separately from this answer.", "Отправьте файлы отдельно от ответа.", "Надішліть файли окремо від відповіді.")
+        return
+    }
+    s.error = ""
+    s.sending = true
+    s.failure = false
+    if s.request_id.is_empty() { fetch(mut s, "newID") } else { send_content(mut s) }
+}
+
+fn update_setting(mut s: State, key: str, value: str, enabled: bool) {
+    if s.settings_busy { return }
+    s.settings_busy = true
+    s.sheet = .None
+    request(mut s, Command { kind: "set", id: key.clone(), text: value.clone(), enabled })
+}
+
+fn set_zone(mut s: State, zone: str) { update_setting(mut s, "timeZone", zone, false) }
+
+fn save_schedule(mut s: State) {
+    if s.progress { return }
+    let minutes = if s.interval.trim().is_empty() { 0u64 } else { try { std.num.parse_u64(s.interval.trim())? } catch { _ => 1u64 } }
+    if s.plan.title.trim().is_empty() || s.plan.threadId.is_empty() || s.plan.prompt.trim().is_empty() || (minutes > 0 && minutes < 60) || minutes > 525600 {
+        s.error = tr(s, "Choose a chat, add a title and prompt, and check the interval.", "Выберите чат, заполните название и запрос, проверьте интервал.", "Виберіть чат, заповніть назву і запит та перевірте інтервал.")
+        return
+    }
+    s.progress = true
+    request(mut s, Command { kind: "schedule", thread: s.plan.threadId.clone(), id: s.plan.id.clone(),
+        text: s.plan.title.trim(), extra: s.plan.prompt.trim(), number: minutes, mode: s.plan.stamp.trim() })
+}

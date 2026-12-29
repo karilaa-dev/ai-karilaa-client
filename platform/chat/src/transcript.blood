@@ -1,0 +1,182 @@
+namespace chat
+
+fn formatted_block(s: State, mut v: ui.View<Msg>, b: Block, w: f32) {
+    let p = palette(s)
+    if b.kind == "code" {
+        let card = box_style(mut v, p.surface, p.line, 13.0)
+        v.col("code", ui.Box { style: card, gap: 9.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            if !b.value.is_empty() { small(mut v, "language", b.value, p.muted) }
+            let style = font(mut v, p.ink, 13.0, ui.FACE_MONO)
+            v.text_box("source", b.text, .Fill, .Hug, style)
+        }
+    } else if b.kind == "heading" {
+        let style = font(mut v, p.ink, 17.0, ui.FACE_SEMIBOLD)
+        v.text_box("title", b.text, .Fill, .Hug, style)
+    } else if b.kind == "caption" { small(mut v, "caption", b.text, p.muted) }
+    else if b.kind == "quote" {
+        let st = fill(mut v, p.surface, 10.0)
+        v.col("quote", ui.Box { style: st, pad: ui.Insets.all(12.0) }) { mut v =>
+            paragraph(mut v, "text", b.text, p.muted, 15.0)
+        }
+    } else if b.kind == "suggestion" {
+        let name = shorten(mut v, b.text, w - 70.0, 14.0, ui.FACE_MEDIUM)
+        let draft = if b.value.is_empty() { b.text.clone() } else { b.value.clone() }
+        action(s, mut v, "suggest", name, .Plain, .Suggest(move draft))
+    } else if b.kind == "header" || b.kind == "row" {
+        let style = fill(mut v, if b.kind == "header" { p.surface } else { p.base }, 6.0)
+        let weight = if b.kind == "header" { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        if b.cells.len() > 4 || (w < 420.0 && b.cells.len() > 2) {
+            v.col("list", ui.Box { pad: ui.Insets.all(9.0), gap: 4.0, style }) { mut v =>
+                for i in 0u64..b.cells.len() { paragraph(mut v, "field-$i", b.cells[i], p.ink, 14.0) }
+            }
+        } else {
+            v.row("columns", ui.Box { pad: ui.Insets.all(8.0), gap: 10.0, style }) { mut v =>
+                let cell = font(mut v, p.ink, 14.0, weight)
+                for i in 0u64..b.cells.len() { v.text_box("cell-$i", b.cells[i], .Fill, .Hug, cell) }
+            }
+        }
+    } else if b.kind == "external" {
+        button(s, mut v, "open", "ExternalLink", tr(s,"View on the website","Открыть на сайте","Відкрити на сайті"), .Plain, .Hug, 35.0, 10.0, .Do(.Website))
+    } else { paragraph(mut v, "text", b.text, p.ink, 15.0) }
+}
+
+fn attachment(s: State, mut v: ui.View<Msg>, f: Attachment, width: f32) {
+    let p = palette(s)
+    for image in s.pictures {
+        if image.id != f.id { continue }
+        let w = smaller(smaller(560.0, width), image.width * 410.0 / image.height)
+        let h = image.height * w / image.width
+        v.col("picture", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("image", ui.Box { align: .Center, justify: .Center }) { mut v =>
+                v.on_click(.Link(f.id.clone()))
+                v.describe_click_label(f.name)
+                v.image("photo", ui.Size { w, h }, image.texture)
+                v.describe_image(f.name)
+            }
+            v.row("metadata", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                let text = if f.caption.is_empty() { f.name.clone() } else { f.caption.clone() }
+                single(mut v, "caption", text, width-47.0, p.muted, 13.0, ui.FACE_REGULAR)
+                spring(mut v)
+                icon_button(s, mut v, "download", "Download", tr(s,"Download","Скачать","Завантажити"), .Quiet, 27.0, .Link(f.id.clone()))
+            }
+        }
+        return
+    }
+    let style = button_style(mut v, p, .Plain, 14.0)
+    v.row("file", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 10.0), style }) { mut v =>
+        v.on_click(.Link(f.id.clone()))
+        glyph(s, mut v, "File", 20.0)
+        v.col("meta", ui.Box { gap: 4.0 }) { mut v =>
+            single(mut v, "name", f.name, width-100.0, p.ink, 14.0, ui.FACE_MEDIUM)
+            let size = if f.size < 1024 { "${f.size} B" } else { "${f.size / 1024} KB" }
+            small(mut v, "size", size, p.muted)
+        }
+        v.row("save", ui.Box { w: .Hug }) { mut v => glyph(s, mut v, "Download", 18.0) }
+    }
+}
+
+fn user_message(s: State, mut v: ui.View<Msg>, text: str, w: f32) {
+    if text.is_empty() { return }
+    let p = palette(s)
+    let bubble = fill(mut v, if s.dark { p.raised } else { rgb(0xf2f2f2) }, 20.0)
+    let available = smaller(w, w * 0.83 + 16.0)
+    let width = if text.len > 500 { available }
+        else { smaller(available, larger(44.0, v.measure_text(text, ui.Font.sized(15.0, ui.FACE_REGULAR)) + 37.0)) }
+    v.row("origin", ui.Box { justify: .End }) { mut v =>
+        v.col("bubble", ui.Box { w: .Fixed(width), pad: ui.Insets.xy(17.0, 11.0), style: bubble }) { mut v =>
+            paragraph(mut v, "content", text, p.ink, 15.0)
+        }
+    }
+}
+
+fn tool_details(s: State, mut v: ui.View<Msg>, m: Message) {
+    if m.thinking.is_empty() && m.tools.is_empty() { return }
+    let p = palette(s)
+    let open = s.expanded == m.id
+    let name = if m.tools.is_empty() { tr(s,"Thinking","Рассуждение","Міркування") }
+        else { tr(s,"Activity","Действия","Дії") }
+    button(s, mut v, "expand", if open { "ChevronDown" } else { "ChevronRight" }, name, .Subtle, .Hug, 31.0, 10.0, .Select(.Expand, m.id))
+    if open {
+        let style = box_style(mut v, p.surface, p.line, 13.0)
+        v.col("details", ui.Box { pad: ui.Insets.all(12.0), gap: 10.0, style }) { mut v =>
+            if !m.thinking.is_empty() { paragraph(mut v, "notes", m.thinking, p.muted, 13.0) }
+            for i in 0u64..m.tools.len() {
+                let tool = m.tools[i]
+                v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+                    line(mut v, "rule", p.line)
+                    label(mut v, "name", "${tool.text} · ${tool.kind}", p.ink, 13.0, ui.FACE_MEDIUM)
+                    let code = font(mut v, p.muted, 12.0, ui.FACE_MONO)
+                    v.text_box("result", tool.value, .Fill, .Hug, code)
+                }
+            }
+        }
+    }
+}
+
+fn assistant_message(s: State, mut v: ui.View<Msg>, m: Message, w: f32) {
+    let p = palette(s)
+    if s.form.message == m.id && !s.form.items.is_empty() { question_card(s, mut v, w); return }
+    tool_details(s, mut v, m)
+    if m.blocks.is_empty() {
+        if !m.text.is_empty() { paragraph(mut v, "answer", m.text, p.ink, 15.0) }
+    } else {
+        for i in 0u64..m.blocks.len() {
+            v.col_at("block", i, ui.Box {}) { mut v => formatted_block(s, mut v, m.blocks[i], w) }
+        }
+    }
+    if !m.cards.is_empty() {
+        let style = box_style(mut v, p.base, p.line, 16.0)
+        v.col("card", ui.Box { style, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            for i in 0u64..m.cards.len() {
+                v.col_ix(i, ui.Box {}) { mut v => formatted_block(s, mut v, m.cards[i], w-28.0) }
+            }
+        }
+    }
+    if m.answerable && !m.questionOptions.is_empty() {
+        for i in 0u64..m.questionOptions.len() {
+            let option = m.questionOptions[i]
+            let name = shorten(mut v, option, w - 30.0, 14.0, ui.FACE_MEDIUM)
+            action(s, mut v, "option-$i", name, .Plain, .Answer(m.questionId, option.clone()))
+        }
+    }
+    if m.answerable && !m.browserOrigin.is_empty() {
+        single(mut v, "origin", m.browserOrigin, w, p.muted, 13.0, ui.FACE_REGULAR)
+        button(s, mut v, "browser", "ExternalLink", tr(s, "Open browser session", "Открыть сеанс на сайте", "Відкрити сеанс на сайті"), .Plain, .Hug, 36.0, 11.0, .Browser(m.id, true))
+        action(s, mut v, "reply", tr(s, "Reply to assistant", "Ответить ассистенту", "Відповісти асистенту"), .Subtle, .Browser(m.id, false))
+    }
+}
+
+fn chat_line(s: State, mut v: ui.View<Msg>, m: Message, i: u64, w: f32) {
+    let p = palette(s)
+    v.col_at("turn", m.id, ui.Box { gap: 10.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+        if !m.day.is_empty() && (i == 0 || m.day != s.current.messages[i-1].day) {
+            centered(mut v, "day", m.day, p.muted, 12.0, ui.FACE_MEDIUM)
+        }
+        if i > 0 && m.threadId != s.current.messages[i-1].threadId {
+            centered(mut v, "boundary", tr(s,"Continued in fork","Продолжение в форке","Продовження у відгалуженні"), p.muted, 13.0, ui.FACE_REGULAR)
+        }
+        if m.role == "user" { user_message(s, mut v, m.text, w) }
+        else if m.role == "system" { centered(mut v, "system", m.text, p.muted, 13.0, ui.FACE_REGULAR) }
+        else { assistant_message(s, mut v, m, w) }
+        for j in 0u64..m.attachments.len() {
+            v.col_at("attachment", j, ui.Box {}) { mut v => attachment(s, mut v, m.attachments[j], w) }
+        }
+        if m.role != "system" {
+            v.row("actions", ui.Box { align: .Center, gap: 7.0, h: .Fixed(25.0) }) { mut v =>
+                if m.role == "user" { spring(mut v) }
+                if !m.text.is_empty() {
+                    let st = tile(mut v, p, false, 6.0)
+                    v.row("copy", ui.Box { w: .Hug, gap: 6.0, style: st, align: .Center, h: .Fixed(26.0) }) { mut v =>
+                        v.on_click(.Select(.Copy, i))
+                        v.describe_click_label(tr(s, "Copy", "Копировать", "Копіювати"))
+                        glyph(s, mut v, "Copy", 15.0)
+                        if m.role != "user" { small(mut v, "copy", tr(s,"Copy","Копировать","Копіювати"), p.muted) }
+                    }
+                }
+                if m.canFork { icon_button(s, mut v, "fork", "GitFork", tr(s,"Fork","Создать форк","Створити відгалуження"), .Quiet, 26.0, .Select(.Fork, i)) }
+                if m.role != "user" { spring(mut v) }
+                small(mut v, "time", m.stamp, p.muted)
+            }
+        }
+    }
+}

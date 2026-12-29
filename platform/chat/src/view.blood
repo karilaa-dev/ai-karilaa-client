@@ -1,0 +1,44 @@
+namespace chat
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let w = v.width()
+    let height = v.height()
+    let compact = narrow(w)
+    let width = pane(s, w)
+    let p = palette(s)
+    let stage = fill(mut v, p.side, 0.0)
+    if s.page == .Login {
+        v.col("app", ui.Box { h: .Fill, style: stage }) { mut v => access(s, mut v, w) }
+        return
+    }
+    v.key(.Escape, ui.Mods {}, .Do(.Close))
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Show(.Search))
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Do(if compact { .ToggleDrawer } else { .ToggleSide }))
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Do(.New))
+    v.stack("app", ui.Box { h: .Fill, style: stage }) { mut v =>
+        let inset = if compact { ui.Insets.zero() } else { padding(if s.folded { 10.0 } else { 0.0 }, 0.0, 10.0, 0.0) }
+        v.row("window", ui.Box { h: .Fill, pad: inset }) { mut v =>
+            if !compact && !s.folded { sidebar(s, mut v, false) }
+            let y = if compact { 0.0 } else { 10.0 }
+            v.col("stage", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, y) }) { mut v =>
+                let style = v.style(ui.Style { bg: .Some(p.base), border: .Some(p.line), border_w: if compact { 0.0 } else { 1.0 },
+                    radius: if compact { 0.0 } else { 18.0 }, clip_children: true })
+                v.col("panel", ui.Box { h: .Fill, style }) { mut v =>
+                    if compact || s.folded { top_bar(s, mut v, compact) }
+                    if s.page == .Home { home(s, mut v, width, compact) }
+                    else if s.page == .Thread || s.page == .Kashka { conversation(s, mut v, width, compact, height) }
+                    else { section_page(s, mut v, width, compact) }
+                }
+            }
+        }
+        if compact && s.drawer {
+            let shade = fill(mut v, rgb(0x000000).with_alpha(0.68), 0.0)
+            v.row("drawer", ui.Box { h: .Fill, style: shade }) { mut v =>
+                sidebar(s, mut v, true)
+                v.col("dismiss", ui.Box { h: .Fill }) { mut v => v.on_click(.Do(.Close)) }
+            }
+        }
+        if s.sheet != .None { modal(s, mut v, w, height) }
+        else if !s.error.is_empty() || !s.notice.is_empty() { toast(s, mut v, w) }
+    }
+}

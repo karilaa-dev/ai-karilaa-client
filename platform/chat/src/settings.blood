@@ -1,0 +1,208 @@
+namespace chat
+
+fn page_header(s: State, mut v: ui.View<Msg>, title: str, description: str) {
+    let p = palette(s)
+    v.col("heading", ui.Box { gap: 7.0, pad: padding(5.0, 0.0, 5.0, 30.0) }) { mut v =>
+        label(mut v, "title", title, p.ink, 24.0, ui.FACE_SEMIBOLD)
+        v.describe_heading()
+        paragraph(mut v, "description", description, p.muted, 14.0)
+    }
+}
+
+fn group_header(s: State, mut v: ui.View<Msg>, id: str, title: str) {
+    let p = palette(s)
+    v.row(id, ui.Box { pad: padding(5.0, 30.0, 5.0, 12.0) }) { mut v =>
+        label(mut v, "section", title, p.muted, 13.0, ui.FACE_MEDIUM)
+    }
+}
+
+fn toggle(s: State, mut v: ui.View<Msg>, checked: bool, msg: Msg) {
+    let p = palette(s)
+    let style = fill(mut v, if checked { p.accent } else { p.edge }, 6.0)
+    v.row("switch", ui.Box { w: .Fixed(34.0), h: .Fixed(19.0), style, align: .Center, pad: ui.Insets.all(2.0),
+        justify: if checked { .End } else { .Start } }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_switch(checked)
+        let knob = fill(mut v, rgb(0xffffff), 5.0)
+        v.rect("thumb", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), style: knob })
+    }
+}
+
+fn setting_text(s: State, mut v: ui.View<Msg>, title: str, description: str, zone: bool) {
+    let p = palette(s)
+    v.col("text", ui.Box { gap: 5.0 }) { mut v =>
+        label(mut v, "name", title, p.ink, 14.0, ui.FACE_MEDIUM)
+        paragraph(mut v, "help", description, p.muted, 14.0)
+        if zone && !s.clock.zone.is_empty() && (s.settings.timeZone.clone() ?? "") != s.clock.zone {
+            let zone_name = s.clock.zone
+            v.col("use", ui.Box {}) { mut v =>
+                v.on_click(.Do(.ChooseZone))
+                paragraph(mut v, "device-zone", tr(s, "Use $zone_name", "Использовать $zone_name", "Використати $zone_name"), p.link, 14.0)
+            }
+        }
+    }
+}
+
+fn select_box(s: State, mut v: ui.View<Msg>, text: str, w: f32, msg: Msg) {
+    let p = palette(s)
+    let style = button_style(mut v, p, .Plain, 9.0)
+    v.row("choice", ui.Box { w: .Fixed(w), h: .Fixed(35.0), style, pad: ui.Insets.xy(11.0, 0.0), align: .Center }) { mut v =>
+        v.on_click(msg.clone())
+        single(mut v, "choice-text", text, w - 41.0, p.ink, 14.0, ui.FACE_REGULAR)
+        spring(mut v)
+        glyph(s, mut v, "Selector", 14.0)
+    }
+}
+
+fn setting(s: State, mut v: ui.View<Msg>, key: str, icon: str, title: str, details: str, w: f32) {
+    let compact = w < 505.0
+    let lang = if s.lang == "ru" { "Русский" } else if s.lang == "uk" { "Українська" } else { "English" }
+    let zone = s.settings.timeZone.clone() ?? tr(s,"Find a time zone","Поиск часового пояса","Пошук часового поясу")
+    let select = key == "lang" || key == "zone"
+    let caption = if key == "lang" { lang } else { zone }
+    let sheet: Sheet = if key == "lang" { .Language } else { .Zone }
+    v.row(key, ui.Box { gap: 13.0, pad: ui.Insets.xy(if compact { 14.0 } else { 20.0 }, 17.0) }) { mut v =>
+        glyph(s, mut v, icon, 18.0)
+        v.col("details", ui.Box { gap: 11.0 }) { mut v =>
+            v.row("row", ui.Box { gap: 17.0, align: .Center }) { mut v =>
+                setting_text(s, mut v, title, details, key == "zone")
+                if select {
+                    if !compact {
+                        select_box(s, mut v, caption, if key == "lang" { 142.0 } else { 220.0 }, .Show(sheet))
+                    }
+                } else if key == "stream" { toggle(s, mut v, s.settings.streaming, .Do(.Streaming)) }
+                else { toggle(s, mut v, s.settings.memoryEnabled, .Do(.Memory)) }
+            }
+            if select && compact { select_box(s, mut v, caption, w - 60.0, .Show(sheet)) }
+        }
+    }
+}
+
+fn theme_option(s: State, mut v: ui.View<Msg>, wine: bool, compact: bool) {
+    let p = palette(s)
+    let active = s.burgundy == wine
+    let bg = v.style(ui.Style {
+        radius: 17.0, border_w: 1.0, bg: .Some(if active { p.tint } else { p.base }),
+        border: .Some(if active { p.link } else { p.line }), hover_border: .Some(p.link)
+    })
+    v.row(if wine { "burgundy" } else { "standard" }, ui.Box { h: .Fixed(72.0), gap: 12.0, style: bg, align: .Center,
+        pad: ui.Insets.xy(if compact { 12.0 } else { 17.0 }, 0.0) }) { mut v =>
+        v.on_click(.Do(if wine { .Burgundy } else { .Standard }))
+        v.describe_radio(active)
+        v.image("mark", ui.Size { w: 36.0, h: 36.0 }, if wine { s.assets.wine } else { s.assets.blue })
+        v.col("info", ui.Box { gap: 6.0 }) { mut v =>
+            label(mut v, "name", if wine { tr(s,"Burgundy","Бургунди","Бургунді") } else { tr(s,"Standard","Стандартная","Стандартна") }, p.ink, 14.0, ui.FACE_MEDIUM)
+            small(mut v, "caption", if wine { tr(s,"Dark only","Только тёмная","Лише темна") } else { tr(s,"Light and dark","Светлая и тёмная","Світла й темна") }, p.muted)
+        }
+        let outline = box_style(mut v, p.base, if active { p.accent } else { p.muted }, 8.0)
+        v.row("radio", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), justify: .Center, align: .Center, style: outline }) { mut v =>
+            if active { dot(mut v, "inner", p.accent, 10.0) }
+        }
+    }
+}
+
+fn settings_page(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    let card = box_style(mut v, p.base, p.line, 17.0)
+    page_header(s, mut v, tr(s,"Settings","Настройки","Налаштування"),
+        tr(s,"Appearance and assistant preferences.","Внешний вид приложения и настройки ассистента.","Вигляд програми й налаштування асистента."))
+    let link = v.style(ui.Style { bg: .Some(p.base), border: .Some(p.line), border_w: 1.0, radius: 17.0, hover_bg: .Some(p.surface) })
+    v.row("computers", ui.Box { pad: ui.Insets.all(19.0), align: .Center, gap: 13.0, style: link }) { mut v =>
+        v.on_click(.Go(.Computers))
+        glyph(s, mut v, "DeviceDesktop", 18.0)
+        v.col("text", ui.Box { gap: 6.0 }) { mut v =>
+            v.row("headline", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                label(mut v, "name", tr(s,"Computers","Компьютеры","Комп’ютери"), p.ink, 14.0, ui.FACE_MEDIUM)
+                badge(s, mut v, tr(s,"Beta","Бета","Бета"))
+            }
+            paragraph(mut v, "help", tr(s,"Connect computers and manage access to them from chats.","Подключайте компьютеры и управляйте доступом к ним из чатов.","Підключайте комп’ютери й керуйте доступом до них із чатів."), p.muted, 14.0)
+        }
+        v.row("arrow", ui.Box { w: .Hug }) { mut v => glyph(s, mut v, "ChevronRight", 16.0) }
+    }
+    group_header(s, mut v, "colors", tr(s,"Color theme","Цветовая тема","Колірна тема"))
+    if w < 485.0 {
+        v.col("palettes", ui.Box { gap: 9.0 }) { mut v =>
+            theme_option(s, mut v, false, true)
+            theme_option(s, mut v, true, true)
+        }
+    } else {
+        v.row("palettes", ui.Box { gap: 12.0 }) { mut v =>
+            theme_option(s, mut v, false, false)
+            theme_option(s, mut v, true, false)
+        }
+    }
+    group_header(s, mut v, "replies", tr(s,"Replies","Ответы","Відповіді"))
+    v.col("preferences", ui.Box { style: card }) { mut v =>
+        setting(s, mut v, "lang", "Language", tr(s,"Language","Язык","Мова"),
+            tr(s,"Used here and in Telegram messages.","Используется здесь и в сообщениях бота в Telegram.","Використовується тут і в повідомленнях бота в Telegram."), w)
+        line(mut v, "line1", p.line)
+        setting(s, mut v, "zone", "World", tr(s,"Time zone","Часовой пояс","Часовий пояс"),
+            tr(s,"Used for dates and reminders.","Используется для дат и напоминаний.","Використовується для дат і нагадувань."), w)
+        line(mut v, "line2", p.line)
+        setting(s, mut v, "stream", "Bolt", tr(s,"Streaming replies","Потоковые ответы","Потокові відповіді"),
+            tr(s,"Show replies as they are written.","Показывать ответ по мере написания, а не целиком.","Показувати відповідь у процесі написання."), w)
+    }
+    group_header(s, mut v, "memory", tr(s,"Memory","Память","Пам’ять"))
+    v.col("memory-card", ui.Box { style: card }) { mut v =>
+        setting(s, mut v, "remember", "Brain.muted", tr(s,"Remember details","Запоминать детали","Запам’ятовувати деталі"),
+            tr(s,"Keep useful details for future conversations.","Сохранять полезные сведения для будущих разговоров.","Зберігати корисні відомості для наступних розмов."), w)
+        line(mut v, "line", p.line)
+        row_action(s, mut v, "notes", "Brain", tr(s,"View memories","Открыть воспоминания","Відкрити спогади"), false, .Go(.Memories))
+    }
+    group_header(s, mut v, "security", tr(s,"Sign-in","Вход","Вхід"))
+    v.col("account", ui.Box { style: card, pad: ui.Insets.all(7.0) }) { mut v =>
+        row_action(s, mut v, "keys", "Fingerprint", tr(s,"Manage passkeys on the website","Ключи доступа на сайте","Ключі доступу на сайті"), false, .Do(.Passkeys))
+        row_action(s, mut v, "logout", "Logout", tr(s,"Sign out","Выйти","Вийти"), false, .Show(.Logout))
+    }
+}
+
+fn computers_page(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    button(s, mut v, "back", "ArrowLeft", tr(s,"Settings","Настройки","Налаштування"), .Quiet, .Hug, 36.0, 9.0, .Go(.Settings))
+    space(mut v, "gap", 18.0)
+    page_header(s, mut v, tr(s,"Computers","Компьютеры","Комп’ютери"),
+        tr(s,"Choose Cloud or a connected computer before starting a chat.","Выбирайте облако или подключённый компьютер перед началом чата.","Вибирайте хмару або підключений комп’ютер перед початком чату."))
+    let card = box_style(mut v, p.base, p.line, 17.0)
+    v.col("local", ui.Box { style: card, pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+        v.row("title", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            glyph(s, mut v, "DeviceLaptop", 20.0)
+            label(mut v, "name", tr(s,"Use this Mac","Использовать этот Mac","Використовувати цей Mac"), p.ink, 15.0, ui.FACE_SEMIBOLD)
+            badge(s, mut v, tr(s,"Beta","Бета","Бета"))
+        }
+        paragraph(mut v, "explain", tr(s, "Computer access runs in a separate app. Chat never starts it automatically.",
+            "Для доступа к Mac нужно отдельное приложение. Чат не запускает его автоматически.",
+            "Для доступу до Mac потрібна окрема програма. Чат не запускає її автоматично."), p.muted, 14.0)
+        let text = if s.helper_installed { tr(s,"Open computer client","Открыть клиент доступа","Відкрити клієнт доступу") }
+            else { tr(s,"Connect this Mac","Подключить этот Mac","Підключити цей Mac") }
+        action(s, mut v, "setup", text, .Blue, .Show(.Connect))
+    }
+    group_header(s, mut v, "linked", tr(s,"Connected computers","Подключённые компьютеры","Підключені комп’ютери"))
+    if s.devices.is_empty() {
+        v.col("empty", ui.Box { pad: ui.Insets.all(20.0), style: card, gap: 14.0 }) { mut v =>
+            paragraph(mut v, "empty-list", tr(s,"No computers connected.","Пока нет подключённых компьютеров.","Підключених комп’ютерів поки немає."), p.muted, 14.0)
+            button(s, mut v, "add", "Plus", tr(s,"Add computer","Добавить компьютер","Додати комп’ютер"), .Plain, .Hug, 36.0, 10.0, .Do(.AddOther))
+        }
+    }
+    for i in 0u64..s.devices.len() {
+        let d = s.devices[i]
+        v.col_at("device", i, ui.Box { style: card, pad: ui.Insets.all(16.0), gap: 10.0 }) { mut v =>
+            v.row("info", ui.Box { gap: 9.0, align: .Center }) { mut v =>
+                glyph(s, mut v, if d.platform == "macos" { "BrandApple" } else if d.platform == "windows" { "BrandWindows" } else { "BrandLinux" }, 20.0)
+                single(mut v, "name", d.name, w-131.0, p.ink, 15.0, ui.FACE_SEMIBOLD)
+                spring(mut v)
+                icon_button(s, mut v, "more", "Dots", tr(s,"Options","Действия","Дії"), .Quiet, 32.0, .Select(.DeviceMenu, i))
+            }
+            v.row("status", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                dot(mut v, "dot", if d.online { p.green } else { p.muted }, 7.0)
+                small(mut v, "online", if d.online { tr(s,"Online","В сети","У мережі") } else { tr(s,"Offline","Не в сети","Не в мережі") }, p.muted)
+                if d.busy { small(mut v, "busy", tr(s,"Busy","Занят","Зайнятий"), p.muted) }
+                if d.fullEnabled { small(mut v, "full", tr(s,"Full access","Полный доступ","Повний доступ"), p.danger) }
+            }
+            if !d.defaultFolder.is_empty() { single(mut v, "location", d.defaultFolder, w-36.0, p.muted, 13.0, ui.FACE_REGULAR) }
+            if !d.clientVersion.is_empty() {
+                small(mut v, "versions", "AI KaRiLaA ${d.clientVersion}    ·    Codex ${d.codexVersion}", p.muted)
+            }
+        }
+        space(mut v, "gap-$i", 10.0)
+    }
+}

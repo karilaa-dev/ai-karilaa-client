@@ -1,0 +1,93 @@
+namespace chat
+
+@derive(Copy)
+struct Palette {
+    base: ui.Color, side: ui.Color, raised: ui.Color, surface: ui.Color, line: ui.Color, edge: ui.Color,
+    ink: ui.Color, muted: ui.Color, faint: ui.Color, accent: ui.Color, link: ui.Color, tint: ui.Color,
+    danger: ui.Color, green: ui.Color, hover: ui.Color
+}
+
+fn rgb(n: u32) -> ui.Color { ui.Color.from_rgb(n, 1.0) }
+fn palette(s: State) -> Palette {
+    if s.burgundy {
+        Palette {
+            base: rgb(0x190e13), side: rgb(0x12090d), raised: rgb(0x29181f), surface: rgb(0x211318),
+            line: rgb(0x4a2935), edge: rgb(0x714355), ink: rgb(0xfff1f4), muted: rgb(0xc3a2af),
+            faint: rgb(0x997985), accent: rgb(0xc23863), link: rgb(0xff879f), tint: rgb(0x401c2a),
+            danger: rgb(0xff868b), green: rgb(0x68d6b7), hover: rgb(0x39222b)
+        }
+    } else if s.dark {
+        Palette {
+            base: rgb(0x101010), side: rgb(0x070707), raised: rgb(0x262626), surface: rgb(0x191919),
+            line: rgb(0x343434), edge: rgb(0x474747), ink: rgb(0xf5f5f5), muted: rgb(0xa3a3a3),
+            faint: rgb(0x8d8d8d), accent: rgb(0x045ede), link: rgb(0x50a2ff), tint: rgb(0x101c2c),
+            danger: rgb(0xff6467), green: rgb(0x63d6b5), hover: rgb(0x272727)
+        }
+    } else {
+        Palette {
+            base: rgb(0xffffff), side: rgb(0xf8f8f8), raised: rgb(0xffffff), surface: rgb(0xf8f8f8),
+            line: rgb(0xe3e3e3), edge: rgb(0xbdbdbd), ink: rgb(0x171717), muted: rgb(0x737373),
+            faint: rgb(0x858585), accent: rgb(0x056dff), link: rgb(0x123fce), tint: rgb(0xe7f1ff),
+            danger: rgb(0xc10007), green: rgb(0x06845c), hover: rgb(0xeaeaea)
+        }
+    }
+}
+
+fn logo(mut host: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let raw = try { std.sys.Fs.read(path)? } catch { _ => return ui.ImageId.none() }
+    if raw.len() != 129600 { return ui.ImageId.none() }
+    host.upload_image(raw.view_of(), 180, 180)
+}
+
+// The checked-in masks are the site's Tabler strokes. Tint once per theme,
+// outside draw, so every node can reuse its existing texture while scrolling.
+fn load_assets(mut host: ui.Window, mut s: State, dir: str) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let p = palette(s)
+    let raw = try { std.sys.Fs.read("$dir/icons.alpha")? } catch { _ => return false }
+    let spec = try { std.sys.Fs.read_text("$dir/icons.txt")? } catch { _ => return false }
+    let lines = spec.trim().split("\n")
+    if raw.len() != lines.len() * 2304 { return false }
+    if s.assets.blue.is_none() {
+        s.assets.blue = logo(mut host, "$dir/standard.rgba")
+        s.assets.wine = logo(mut host, "$dir/burgundy.rgba")
+        s.assets.cat = logo(mut host, "$dir/kashka.rgba")
+        if s.assets.blue.is_none() || s.assets.wine.is_none() || s.assets.cat.is_none() { return false }
+    }
+    for i in 0u64..lines.len() {
+        let parts = lines[i].split(" ")
+        if parts.len() != 2 { return false }
+        let role = parts[1]
+        let c = if role == "white" { rgb(0xffffff) } else if role == "ink" { p.ink }
+            else if role == "link" { p.link } else if role == "danger" { p.danger } else { p.muted }
+        let pixels = Vec.with_capacity<u8>(9216)
+        let r = ui.linear_to_srgb_u8(c.r)
+        let g = ui.linear_to_srgb_u8(c.g)
+        let b = ui.linear_to_srgb_u8(c.b)
+        for j in 0u64..2304u64 {
+            pixels.push(r)
+            pixels.push(g)
+            pixels.push(b)
+            pixels.push(raw[i * 2304 + j])
+        }
+        let existing = if i < s.assets.icons.len() { s.assets.icons[i].texture } else { ui.ImageId.none() }
+        let id = host.replace_image(existing, pixels.view_of(), 48, 48)
+        if id.is_none() { return false }
+        if existing.is_none() { s.assets.icons.push(Glyph { name: parts[0].clone(), texture: id }) }
+        else { s.assets.icons[i].texture = id }
+    }
+    true
+}
+
+fn glyph(s: State, mut v: ui.View<Msg>, name: str, pt: f32) {
+    for icon in s.assets.icons {
+        if icon.name == name {
+            v.image("icon", ui.Size { w: pt, h: pt }, icon.texture)
+            return
+        }
+    }
+    v.spacer("icon", .Fixed(pt), .Fixed(pt))
+}
+
+fn brand(s: State, mut v: ui.View<Msg>, pt: f32) {
+    v.image("brand", ui.Size { w: pt, h: pt }, if s.burgundy { s.assets.wine } else { s.assets.blue })
+}

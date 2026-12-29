@@ -1,0 +1,140 @@
+namespace chat
+
+fn topic_name(s: State, topic: str) -> str {
+    if topic == "replies" { tr(s, "Replies", "Ответы", "Відповіді") }
+    else if topic == "food" { tr(s, "Food", "Еда", "Їжа") }
+    else if topic == "travel" { tr(s, "Travel", "Путешествия", "Подорожі") }
+    else if topic == "work" { tr(s, "Work", "Работа", "Робота") }
+    else if topic == "personal" { tr(s, "Personal", "Личное", "Особисте") }
+    else { tr(s, "Other", "Другое", "Інше") }
+}
+
+fn empty_section(s: State, mut v: ui.View<Msg>, icon: str, title: str, tip: str, w: f32) {
+    let p = palette(s)
+    v.col("empty", ui.Box { pad: ui.Insets.xy(larger(0.0, (w - 360.0) * 0.5), 48.0), align: .Center, gap: 13.0 }) { mut v =>
+        glyph(s, mut v, icon, 28.0)
+        centered(mut v, "title", title, p.ink, 17.0, ui.FACE_SEMIBOLD)
+        centered(mut v, "tip", tip, p.muted, 14.0, ui.FACE_REGULAR)
+    }
+}
+
+fn memory_page(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    page_header(s, mut v, tr(s,"Memories","Воспоминания","Спогади"),
+        tr(s,"Details your assistant has saved about you","Записи, которые ассистент сохранил о вас","Відомості, які асистент зберіг про вас"))
+    let count = s.notes.total
+    let enabled = s.settings.memoryEnabled
+    v.row("summary", ui.Box { gap: 11.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        label(mut v, "total", tr(s, "Saved · $count", "Сохранено · $count", "Збережено · $count"), p.ink, 14.0, ui.FACE_MEDIUM)
+        let st = box_style(mut v, p.base, p.line, 12.0)
+        v.row("badge", ui.Box { style: st, w: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 3.0), align: .Center }) { mut v =>
+            v.on_click(.Go(.Settings))
+            dot(mut v, "status", if enabled { p.green } else { p.muted }, 6.0)
+            small(mut v, "label", if enabled { tr(s,"Memory on","Память включена","Пам’ять увімкнена") }
+                else { tr(s,"Memory off","Память отключена","Пам’ять вимкнена") }, p.ink)
+        }
+        if w > 448.0 {
+            spring(mut v)
+            small(mut v, "sort", tr(s,"By topic","По темам","За темами"), p.muted)
+        }
+    }
+    if s.notes.items.is_empty() {
+        empty_section(s, mut v, "Brain.muted", tr(s,"No saved memories","Записей пока нет","Записів поки немає"),
+            tr(s,"Saved details will appear here.","Здесь появятся сохранённые сведения.","Тут з’являться збережені відомості."), w)
+    }
+    let seen: Vec<str> = []
+    for note in s.notes.items {
+        let duplicate = false
+        for key in seen { if key == note.topic { duplicate = true; break } }
+        if duplicate { continue }
+        seen.push(note.topic.clone())
+        v.col("group-${note.topic}", ui.Box {}) { mut v =>
+            group_header(s, mut v, "label", topic_name(s, note.topic))
+            let first = true
+            for i in 0u64..s.notes.items.len() {
+                let entry = s.notes.items[i]
+                if entry.topic != note.topic { continue }
+                if !first { line(mut v, "rule-$i", p.line) }
+                first = false
+                v.row_at("note", i, ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 14.0), align: .Center }) { mut v =>
+                    v.col("copy", ui.Box { gap: 7.0 }) { mut v =>
+                        paragraph(mut v, "text", entry.text, p.ink, 14.0)
+                        let meta = tr(s,"Note","Запись","Запис")
+                        small(mut v, "date", "$meta №${entry.id} · ${entry.date}", p.muted)
+                    }
+                    icon_button(s, mut v, "trash", "Trash", tr(s,"Delete note","Удалить запись","Видалити запис"), .Quiet, 32.0, .Select(.Note, i))
+                }
+            }
+        }
+    }
+    if s.notes.nextOffset is .Some(_) {
+        button(s, mut v, "more", "", tr(s,"Load more","Показать ещё","Показати ще"), .Plain, .Fill, 38.0, 10.0, .Do(.MoreNotes))
+    }
+}
+
+fn cadence(s: State, minutes: u64) -> str {
+    if minutes == 0 { tr(s,"Once","Один раз","Один раз") }
+    else if minutes == 1440 { tr(s,"Daily","Ежедневно","Щодня") }
+    else if minutes == 10080 { tr(s,"Weekly","Еженедельно","Щотижня") }
+    else if minutes == 60 { tr(s,"Hourly","Каждый час","Щогодини") }
+    else { tr(s,"Every $minutes min","Каждые $minutes мин","Кожні $minutes хв") }
+}
+
+fn schedules_page(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    page_header(s, mut v, tr(s, "Schedules", "Расписание", "Розклад"),
+        tr(s, "Run prompts at a set time. Each result appears in its own chat.",
+            "Запросы, которые ассистент выполняет в заданное время. Каждый запуск публикуется в своём чате.",
+            "Запити, які асистент виконує в заданий час. Кожен результат з’являється у своєму чаті."))
+    if s.plans.is_empty() {
+        empty_section(s, mut v, "CalendarClock.muted", tr(s,"No scheduled chats yet","Запланированных чатов пока нет","Запланованих чатів поки немає"),
+            tr(s,"Choose Schedule in a conversation or ask your assistant to send you a daily briefing.",
+                "Откройте чат и выберите «Запланировать» в его меню или попросите ассистента присылать сводку новостей каждое утро.",
+                "Виберіть «Запланувати» в меню чату або попросіть асистента надсилати ранковий огляд новин."), w)
+    }
+    let card = box_style(mut v, p.base, p.line, 17.0)
+    for i in 0u64..s.plans.len() {
+        let plan = s.plans[i]
+        v.col_at("schedule", i, ui.Box { style: card, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            v.row("title", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                dot(mut v, "status", if plan.enabled { p.green } else { p.muted }, 7.0)
+                single(mut v, "name", plan.title, w-60.0, p.ink, 16.0, ui.FACE_SEMIBOLD)
+            }
+            paragraph(mut v, "prompt", plan.prompt, p.ink, 14.0)
+            let repeat = cadence(s, plan.intervalMinutes)
+            let state = if plan.enabled { plan.stamp.clone() } else { tr(s,"Paused","На паузе","Призупинено") }
+            small(mut v, "next", "$repeat · $state", p.muted)
+            v.row("actions", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                action(s, mut v, "chat", tr(s,"Open chat","К чату","До чату"), .Text, .Select(.OpenScheduled, i))
+                spring(mut v)
+                let pause = if plan.enabled { tr(s,"Pause","Пауза","Пауза") } else { tr(s,"Resume","Продолжить","Продовжити") }
+                icon_button(s, mut v, "pause", if plan.enabled { "PlayerPause" } else { "PlayerPlay" }, pause, .Quiet, 33.0, .Select(.Pause, i))
+                icon_button(s, mut v, "edit", "Pencil", tr(s,"Edit","Изменить","Змінити"), .Quiet, 33.0, .Select(.EditSchedule, i))
+                icon_button(s, mut v, "delete", "Trash", tr(s,"Delete","Удалить","Видалити"), .Quiet, 33.0, .Select(.DeleteSchedule, i))
+            }
+        }
+        space(mut v, "gap-$i", 11.0)
+    }
+}
+
+fn section_page(s: State, mut v: ui.View<Msg>, width: f32, compact: bool) {
+    let w = smaller(570.0, width - 32.0)
+    let x = (width - w) * 0.5
+    let prefs = s.page == .Settings
+    if !prefs {
+        v.row("actions", ui.Box { h: .Fixed(48.0), justify: .End, gap: 6.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            if s.page == .Schedules && !s.threads.items.is_empty() {
+                button(s, mut v, "new", "Plus", tr(s,"New","Создать","Створити"), .Quiet, .Hug, 34.0, 9.0, .Do(.NewSchedule))
+            }
+            button(s, mut v, "refresh", "Refresh", tr(s,"Refresh","Обновить","Оновити"), .Quiet, .Hug, 34.0, 9.0, .Do(.Refresh))
+        }
+    }
+    let top = if prefs { if compact { 22.0 } else { 72.0 } } else if compact { 6.0 } else { 24.0 }
+    let id = if prefs { "settings" } else if s.page == .Memories { "memories" } else if s.page == .Schedules { "schedules" } else { "devices" }
+    v.scroll(id, ui.Box { h: .Fill, pad: padding(x, top, x, 60.0) }) { mut v =>
+        if prefs { settings_page(s, mut v, w) }
+        else if s.page == .Computers { computers_page(s, mut v, w) }
+        else if s.page == .Memories { memory_page(s, mut v, w) }
+        else { schedules_page(s, mut v, w) }
+    }
+}

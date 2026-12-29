@@ -1,0 +1,104 @@
+namespace chat
+
+fn computer_sheet(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let p = palette(s)
+    row_action(s, mut v, "cloud", "Cloud", tr(s, "Cloud","Облако","Хмара"), s.choice.id.is_empty(), .Do(.Cloud))
+    line(mut v, "divider", p.line)
+    if s.devices.is_empty() {
+        if busy(s, "devices") { ui.kit.spinner(mut v, "wait", 18.0, p.accent) }
+        else { paragraph(mut v, "empty", tr(s,"No connected computers.","Пока нет подключённых компьютеров.","Поки немає підключених комп’ютерів."), p.muted, 14.0) }
+    } else {
+        let list_h = smaller(smaller(190.0, larger(67.0, h - 425.0)), s.devices.len().to_f32() * 62.0)
+        v.scroll("devices", ui.Box { h: .Fixed(list_h), gap: 3.0 }) { mut v =>
+            for i in 0u64..s.devices.len() {
+                let d = s.devices[i]
+                let selected = d.id == s.choice.id
+                let style = tile(mut v, p, selected, 11.0)
+                v.row_ix(i, ui.Box { style, align: .Center, h: .Fixed(58.0), gap: 11.0, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+                    if d.online { v.on_click(.Select(.Device, i)) }
+                    glyph(s, mut v, "DeviceDesktop", 19.0)
+                    v.col("device", ui.Box { gap: 4.0 }) { mut v =>
+                        single(mut v, "name", d.name, w-90.0, if d.online { p.ink } else { p.muted }, 14.0, ui.FACE_MEDIUM)
+                        let status = if d.online { tr(s, "Online", "В сети", "У мережі") } else { tr(s, "Offline", "Не в сети", "Не в мережі") }
+                        small(mut v, "platform", "${d.platform} · $status", p.muted)
+                    }
+                    dot(mut v, "status", if d.online { p.green } else { p.faint }, 7.0)
+                }
+            }
+        }
+    }
+    for d in s.devices {
+        if s.choice.id != d.id { continue }
+        if !d.online || d.connectionId != s.choice.connection {
+            paragraph(mut v, "offline", tr(s, "Connection changed. Select an online computer again.", "Связь прервалась. Снова выберите компьютер в сети.", "З’єднання змінилося. Оберіть комп’ютер у мережі знову."), p.danger, 14.0)
+            break
+        }
+        label(mut v, "location", tr(s,"Working folder","Рабочая папка","Робоча папка"), p.ink, 14.0, ui.FACE_MEDIUM)
+        let folder = if d.defaultFolder.is_empty() { tr(s,"Default folder","По умолчанию","За замовчуванням") } else { d.defaultFolder.clone() }
+        control(s, mut v, "folder", .Folder, folder, s.choice.folder, 14.0, true)
+        if d.autoEnabled {
+            button(s, mut v, "auto", "", tr(s,"Use Auto access","Выбрать доступ «Авто»","Обрати доступ «Авто»"), .Blue, .Fill, 37.0, 10.0, .Do(.SaveTarget))
+        }
+        if d.fullEnabled {
+            button(s, mut v, "full", "AlertTriangle", tr(s, "Full access…","Полный доступ…","Повний доступ…"), .Plain, .Fill, 37.0, 10.0, .Do(.Full))
+        }
+    }
+    row_action(s, mut v, "manage", "Settings", tr(s, "Manage computers","Управление компьютерами","Керування комп’ютерами"), false, .Go(.Computers))
+}
+
+fn access_sheet(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    for device in s.devices {
+        if device.id != s.choice.id { continue }
+        single(mut v, "device", device.name, w, p.ink, 16.0, ui.FACE_MEDIUM)
+        if !s.choice.folder.is_empty() { paragraph(mut v, "folder", s.choice.folder, p.muted, 14.0) }
+        break
+    }
+    paragraph(mut v, "danger", tr(s,
+        "Full access lets the assistant run commands, change or delete files and access data outside the working folder. Only continue if you trust this chat.",
+        "С полным доступом ассистент сможет выполнять команды, менять и удалять файлы, читать данные за пределами рабочей папки. Продолжайте, только если доверяете этому чату.",
+        "З повним доступом асистент зможе виконувати команди, змінювати й видаляти файли, читати дані за межами робочої папки. Продовжуйте, лише якщо довіряєте цьому чату."), p.muted, 14.0)
+    if s.accept_at > 0 || busy(s, "full-access") || s.choice.confirmation.is_empty() {
+        v.row("delay", ui.Box { gap: 11.0, align: .Center }) { mut v =>
+            action(s, mut v, "back", tr(s,"Cancel","Отмена","Скасувати"), .Plain, .Do(.Close))
+            if busy(s,"full-access") || s.accept_at > 0 {
+                ui.kit.spinner(mut v, "wait", 16.0, p.accent)
+                small(mut v, "wait-label", tr(s,"Please wait…","Подождите…","Зачекайте…"), p.muted)
+            } else { action(s, mut v, "retry", tr(s, "Try again","Повторить","Повторити"), .Plain, .Do(.Full)) }
+        }
+    } else { confirm(s, mut v, tr(s,"Allow for chat","Разрешить для чата","Дозволити для чату"), .Danger, .AcceptFull) }
+}
+
+fn connect_sheet(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s)
+    paragraph(mut v, "info", tr(s,
+        "Chat works on its own. The separate AI KaRiLaA app lets the assistant work with files and run commands on this Mac. You choose permissions when pairing it on the website.",
+        "Чат работает самостоятельно. Отдельное приложение AI KaRiLaA позволяет ассистенту работать с файлами и выполнять команды на этом Mac. Права вы выбираете при подключении через сайт.",
+        "Чат працює самостійно. Окрема програма AI KaRiLaA дозволяє асистенту працювати з файлами та виконувати команди на цьому Mac. Права ви обираєте під час підключення через сайт."), p.muted, 14.0)
+    if busy(s, "companion") { ui.kit.spinner(mut v, "wait", 18.0, p.accent); return }
+    if s.helper_installed {
+        confirm(s, mut v, tr(s, "Open app","Открыть приложение","Відкрити програму"), .Blue, .Connect)
+    } else {
+        paragraph(mut v, "install", tr(s, "You'll be taken to the setup page. Nothing is installed automatically.",
+            "Откроется страница установки. Автоматически ничего не установится.",
+            "Відкриється сторінка встановлення. Автоматично нічого не встановиться."), p.ink, 14.0)
+        confirm(s, mut v, tr(s,"Go to website","Перейти на сайт","Перейти на сайт"), .Blue, .Connect)
+    }
+}
+
+fn device_menu(s: State, mut v: ui.View<Msg>, w: f32) {
+    let p = palette(s)
+    for d in s.devices {
+        if d.id != s.editing_device { continue }
+        single(mut v, "name", d.name, w, p.ink, 15.0, ui.FACE_MEDIUM)
+        row_action(s, mut v, "rename", "Pencil", tr(s,"Rename","Переименовать","Перейменувати"), false, .Show(.Rename))
+        if d.online && !d.busy && !d.connectionId.is_empty() {
+            if d.clientUpdate { row_action(s, mut v, "update", "Refresh", tr(s,"Update client","Обновить клиент","Оновити клієнт"), false, .Update("client")) }
+            if d.codexUpdate { row_action(s, mut v, "codex", "Refresh", tr(s,"Update Codex","Обновить Codex","Оновити Codex"), false, .Update("codex")) }
+        }
+        line(mut v, "divider", p.line)
+        row_action(s, mut v, "revoke", "LinkOff", tr(s,"Disconnect","Отключить","Від’єднати"), false, .Show(.Revoke))
+        return
+    }
+    paragraph(mut v, "missing", tr(s,"Computer unavailable","Компьютер недоступен","Комп’ютер недоступний"), p.muted, 14.0)
+}

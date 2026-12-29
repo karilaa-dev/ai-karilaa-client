@@ -1,0 +1,292 @@
+namespace chat
+
+fn explain(s: State, cmd: Command, event: Event) -> str {
+    let login = cmd.kind == "login"
+    if login && event.payload == "cancelled" { return tr(s, "Sign-in cancelled.", "Вход отменён.", "Вхід скасовано.") }
+    if event.payload == "keychain" { return tr(s, "Unlock your Mac keychain and try again.", "Разблокируйте Связку ключей и повторите вход.", "Розблокуйте В’язку ключів і повторіть вхід.") }
+    if login && (event.status == 404 || event.status == 405 || event.payload == "desktop") {
+        return tr(s, "Desktop sign-in is not yet available on this website.", "Вход из приложения пока не включён на сайте.", "Вхід із програми ще недоступний на сайті.")
+    }
+    if event.payload == "date" { return tr(s, "Enter a future date as YYYY-MM-DD HH:MM.", "Укажите будущую дату в формате ГГГГ-ММ-ДД ЧЧ:ММ.", "Вкажіть майбутню дату у форматі РРРР-ММ-ДД ГГ:ХХ.") }
+    if event.status == 401 { return tr(s, "Session expired. Sign in again.", "Сессия завершена. Войдите снова.", "Сеанс завершено. Увійдіть знову.") }
+    if event.status == 403 { return tr(s, "You do not have access.", "Нет доступа. Проверьте аккаунт на сайте.", "Немає доступу. Перевірте обліковий запис на сайті.") }
+    if event.status == 410 { return tr(s, "Sign-in timed out. Try again.", "Время входа истекло. Попробуйте ещё раз.", "Час входу минув. Спробуйте ще раз.") }
+    if event.status == 413 { return tr(s, "The file is too large.", "Файл слишком большой.", "Файл завеликий.") }
+    if event.status == 429 { return tr(s, "Too many requests. Wait a moment.", "Слишком много запросов. Подождите немного.", "Забагато запитів. Трохи зачекайте.") }
+    if !event.payload.is_empty() && event.payload.len < 360 && event.status < 500 { return event.payload.clone() }
+    tr(s, "Could not reach the website. Check your connection.", "Не удалось связаться с сайтом. Проверьте подключение.", "Не вдалося зв’язатися із сайтом. Перевірте з’єднання.")
+}
+
+fn sign_out(mut s: State) {
+    let next = State { lang: s.lang.clone(), dark: s.dark, burgundy: s.burgundy, saved_dark: s.saved_dark, folded: s.folded,
+        assets: s.assets.clone(), sequence: s.sequence, pictures: s.pictures.clone(), content_update: true }
+    if s.waiting_mic || s.recorded || busy(s, "transcribe") { next.native = .Some(.CancelVoice) }
+    s = move next
+}
+
+fn failed(mut s: State, cmd: Command, event: Event) {
+    let error = explain(s, cmd, event)
+    if event.status == 401 && s.session.authenticated { sign_out(mut s) }
+    s.checking = false
+    s.signing = false
+    s.progress = false
+    if cmd.kind == "settings" || cmd.kind == "set" { s.settings_busy = false }
+    if cmd.kind == "history" { s.loading = false; s.next_history = s.now_ms + 15000 }
+    if cmd.kind == "search" { s.searching = false }
+    if cmd.kind == "send" || cmd.kind == "newID" || cmd.kind == "create" || cmd.kind == "toySend" {
+        s.sending = false
+        s.failure = true
+    }
+    if cmd.kind == "resume" { s.login_problem = true }
+    if (cmd.kind == "image" || cmd.kind == "avatar" || cmd.kind == "read") && event.status != 401 { return }
+    s.error = error
+}
+
+fn extend_threads(mut list: PageOfThreads, move incoming: PageOfThreads, offset: u64) {
+    if offset == 0 { list = move incoming; return }
+    for t in incoming.items {
+        let found = false
+        for prior in list.items { if prior.id == t.id { found = true; break } }
+        if !found { list.items.push(t.clone()) }
+    }
+    list.nextOffset = incoming.nextOffset
+}
+
+fn preload(mut s: State, messages: Vec<Message>, limit: u64) {
+    let count = 0u64
+    for k in 0u64..messages.len() {
+        let m = messages[messages.len()-1-k]
+        for file in m.attachments {
+            if count >= 6 || s.requested_images.len() >= 28 { return }
+            if file.kind != "image" && !file.mimeType.starts_with("image/") { continue }
+            if file.size > 12582912 || (limit > 0 && file.size > limit) { continue }
+            let known = false
+            for key in s.requested_images { if key == file.id { known = true; break } }
+            if known { continue }
+            s.requested_images.push(file.id.clone())
+            request(mut s, Command { kind: "image", id: file.id.clone(), thread: s.current.thread.id.clone() })
+            count += 1
+        }
+    }
+}
+
+fn apply_history(mut s: State, move fresh: History, before: u64) {
+    if s.page != .Thread || fresh.thread.id != s.current.thread.id { return }
+    let initial = s.loading
+    s.loading = false
+    if before == 0 {
+        sync_form(mut s, fresh)
+        if s.reply_id != 0 {
+            let valid = false
+            for m in fresh.messages {
+                if m.answerable && ((s.browser_reply && m.id == s.reply_id) || (!s.browser_reply && m.questionId == s.reply_id)) { valid = true; break }
+            }
+            if !valid { reset_reply(mut s); s.request_id = "" }
+        }
+    }
+    let active = !fresh.thread.activity.state.is_empty() && fresh.thread.activity.state != "interrupted"
+    s.next_history = s.now_ms + if active { 1250 } else { 10000 }
+    let old_last = s.current.thread.lastMessageId
+    let more = before != 0
+    if more {
+        for m in s.current.messages { fresh.messages.push(m.clone()) }
+    } else if !fresh.messages.is_empty() && !s.current.messages.is_empty() && !initial {
+        // Refresh only the live end of an already paginated conversation.
+        let earlier: Vec<Message> = []
+        for m in s.current.messages {
+            if m.id >= fresh.messages[0].id { break }
+            earlier.push(m.clone())
+        }
+        if !earlier.is_empty() {
+            for m in fresh.messages { earlier.push(m.clone()) }
+            fresh.messages = move earlier
+            fresh.olderCursor = s.current.olderCursor
+        }
+    }
+    if initial || (!more && s.follow && (fresh.thread.lastMessageId != old_last || s.current.draft.text != fresh.draft.text)) {
+        s.bottom = true
+    }
+    if fresh.thread.unread && fresh.thread.lastMessageId != 0 && !busy(s, "read") {
+        request(mut s, Command { kind: "read", thread: fresh.thread.id.clone(), number: fresh.thread.lastMessageId })
+    }
+    for i in 0u64..s.threads.items.len() {
+        if s.threads.items[i].id == fresh.thread.id {
+            s.threads.items[i] = fresh.thread.clone()
+            s.threads.items[i].unread = false
+            break
+        }
+    }
+    preload(mut s, fresh.messages, fresh.autoLoadMaxBytes)
+    s.current = move fresh
+}
+
+fn process_event(mut s: State, c: Command, e: Event) fails { std.json.Bad } {
+    let kind = c.kind
+    if kind == "login" || kind == "resume" || kind == "logout" || kind == "cancel" {
+        let session = std.json.decode<Session>(e.payload)?
+        if !session.authenticated { sign_out(mut s); return }
+        s.session = move session
+        s.checking = false
+        s.signing = false
+        s.page = .Home
+        s.next_focus = "draft"
+        s.error = ""
+        if s.session.temporary {
+            notify(mut s, tr(s, "Signed in for this launch only.", "Вход сохранится только до закрытия приложения.", "Вхід діятиме лише до закриття програми."))
+        }
+        refresh(mut s)
+        fetch(mut s, "avatar")
+    } else if kind == "clock" { s.clock = std.json.decode<Clock>(e.payload)? }
+    else if kind == "threads" {
+        extend_threads(mut s.threads, std.json.decode<PageOfThreads>(e.payload)?, c.offset)
+        s.refreshed = true
+    } else if kind == "search" {
+        if s.sheet != .Search || c.text != s.query.trim() { return }
+        extend_threads(mut s.matches, std.json.decode<PageOfThreads>(e.payload)?, c.offset)
+        s.searching = false
+        if c.offset == 0 {
+            s.preview = History {}
+            s.selected = 0
+            if !s.matches.items.is_empty() { select_item(mut s, if s.open_after_search { .Match } else { .Preview }, 0) }
+            s.open_after_search = false
+        }
+    } else if kind == "history" {
+        apply_history(mut s, std.json.decode<History>(e.payload)?, c.offset)
+    } else if kind == "preview" {
+        if s.sheet == .Search && s.selected < s.matches.items.len() && c.thread == s.matches.items[s.selected].id {
+            s.preview = std.json.decode<History>(e.payload)?
+        }
+    } else if kind == "newID" {
+        let k = std.json.decode<Key>(e.payload)?
+        s.request_id = k.id.clone()
+        if s.sending { send_content(mut s) }
+    } else if kind == "create" {
+        let k = std.json.decode<Key>(e.payload)?
+        if k.id.is_empty() { s.sending = false; return }
+        s.page = .Thread
+        s.current = History { thread: Thread { id: k.id.clone(), title: tr(s,"New chat","Новый чат","Новий чат") } }
+        s.next_history = s.now_ms + 10000
+        s.target = ""
+        s.folder = ""
+        send_content(mut s)
+    } else if kind == "send" {
+        s.sending = false
+        s.draft = ""
+        s.files.clear()
+        reset_reply(mut s)
+        s.form = Form {}
+        s.request_id = ""
+        s.bottom = true
+        s.next_focus = "draft"
+        sync_history(mut s, 0)
+        fetch(mut s, "threads")
+    } else if kind == "stop" || kind == "compact" {
+        s.progress = false
+        sync_history(mut s, 0)
+    } else if kind == "fork" {
+        let k = std.json.decode<Key>(e.payload)?
+        s.progress = false
+        open_thread(mut s, k.id, "")
+        fetch(mut s, "threads")
+    } else if kind == "settings" || kind == "set" {
+        if kind == "settings" && s.settings_busy { return }
+        s.settings = std.json.decode<Settings>(e.payload)?
+        s.lang = s.settings.language.clone()
+        s.settings_busy = false
+        s.has_settings = true
+    } else if kind == "zones" {
+        let zones = std.json.decode<ZoneList>(e.payload)?
+        s.zones = zones.items.clone()
+    } else if kind == "memories" {
+        let incoming = std.json.decode<Notes>(e.payload)?
+        if c.offset == 0 { s.notes = move incoming }
+        else {
+            for note in incoming.items { s.notes.items.push(note.clone()) }
+            s.notes.total = incoming.total
+            s.notes.nextOffset = incoming.nextOffset
+        }
+    } else if kind == "forget" {
+        s.progress = false
+        s.sheet = .None
+        fetch(mut s, "memories")
+    } else if kind == "schedules" {
+        let data = std.json.decode<Plans>(e.payload)?
+        s.plans = data.items.clone()
+    } else if kind == "pause" || kind == "schedule" || kind == "deleteSchedule" {
+        s.progress = false
+        s.sheet = .None
+        fetch(mut s, "schedules")
+        if kind == "schedule" { notify(mut s, tr(s, "Schedule saved", "Расписание сохранено", "Розклад збережено")) }
+    } else if kind == "devices" {
+        let data = std.json.decode<DeviceList>(e.payload)?
+        s.devices = data.devices.clone()
+    } else if kind == "companion" {
+        let app = std.json.decode<Companion>(e.payload)?
+        s.helper_installed = app.installed
+    } else if kind == "launchCompanion" || kind == "installCompanion" { s.next_refresh = s.now_ms + 3500 }
+    else if kind == "full-access" {
+        if c.id != s.choice.id || s.sheet != .FullAccess { return }
+        let grant = std.json.decode<FullGrant>(e.payload)?
+        s.choice.confirmation = grant.confirmation.clone()
+        s.choice.expiry = s.now_ms + grant.ttl
+        s.accept_at = s.now_ms + 5000
+        for d in s.devices { if d.id == c.id && d.platform == "linux" { s.accept_at = 0 } }
+    } else if kind == "rename" || kind == "revoke" || kind == "update" {
+        s.sheet = .None
+        s.progress = false
+        if kind == "revoke" && c.id == s.target { perform(mut s, .Cloud) }
+        fetch(mut s, "devices")
+    } else if kind == "toys" {
+        extend_threads(mut s.toy_threads, std.json.decode<PageOfThreads>(e.payload)?, c.offset)
+    } else if kind == "kashka" || kind == "toySend" {
+        if kind == "kashka" && c.thread != s.toy.id { return }
+        s.toy = std.json.decode<ToyChat>(e.payload)?
+        s.bottom = true
+        if kind == "toySend" {
+            s.sending = false
+            s.request_id = ""
+            s.toy_text = ""
+            fetch(mut s, "toys")
+            if s.speech { request(mut s, Command { kind: "voice", thread: s.toy.id.clone(), number: s.toy.revision }) }
+        }
+    } else if kind == "transcribe" {
+        let result = std.json.decode<Transcription>(e.payload)?
+        if c.mode == "toy" {
+            if !s.toy_text.is_empty() { s.toy_text.push(" ") }
+            s.toy_text.push(result.text)
+        } else if c.thread == s.current.thread.id && (s.page == .Thread || s.page == .Home) {
+            if !s.draft.is_empty() { s.draft.push(" ") }
+            s.draft.push(result.text)
+        } else {
+            for i in 0u64..s.drafts.len() {
+                if s.drafts[i].id == c.thread {
+                    s.drafts[i].text.push(" ")
+                    s.drafts[i].text.push(result.text)
+                    return
+                }
+            }
+            s.drafts.push(LocalDraft { id: c.thread.clone(), text: result.text.clone(), files: [] })
+            return
+        }
+        s.request_id = ""
+        s.next_focus = "draft"
+    } else if kind == "download" {
+        notify(mut s, tr(s, "Saved to Downloads", "Файл в папке «Загрузки»", "Файл у теці «Завантаження»"))
+    }
+}
+
+fn take_command(mut s: State, event: Event) -> Option<Command> {
+    for i in 0u64..s.pending.len() {
+        if s.pending[i].seq == event.seq && s.pending[i].kind == event.kind {
+            return try { .Some(s.pending.remove(i)?) } catch { _ => .None }
+        }
+    }
+    .None
+}
+
+fn receive(mut s: State, cmd: Command, e: Event) {
+    if e.status != 200 { failed(mut s, cmd, e); return }
+    try { process_event(mut s, cmd, e)? } catch {
+        _ => failed(mut s, cmd, Event { kind: e.kind.clone(), seq: e.seq, thread: "", id: "", status: 502, payload: "" })
+    }
+}

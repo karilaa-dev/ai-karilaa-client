@@ -1,5 +1,7 @@
 # AI KaRiLaA desktop client
 
+**Looking for AI KaRiLaA Chat for Mac?** See the [standalone chat app](platform/chat/README.md). It uses the website account and runs cloud chats by default. The instructions below are for the separate computer client.
+
 **Beta for testing on disposable computers.** While the client runs, the connected website can read your files and run commands as you. The website owner may have that access too. Use a site you trust and keep sensitive data off the test computer. The [Blood TLS library](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/tls/README.md) is pre-alpha and unaudited. Its maintainers advise against production use.
 
 The server runs the model and keeps the conversation, file references and command output. The client opens an outbound connection and starts the installed Codex execution service. Browser uploads and previews travel through the server as encrypted chunks. Files stay on the computer. Open a preview with the client running and the file in its original location. Content printed by commands can still reach the model and the server. The website supplies the browser code and distributes public keys, so use a site you trust.

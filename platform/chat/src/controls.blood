@@ -1,0 +1,151 @@
+namespace chat
+
+@derive(Copy, Eq)
+enum Tone { Blue, Plain, Subtle, Danger, Quiet, Text }
+
+fn smaller(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+fn larger(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+fn narrow(w: f32) -> bool { w < 780.0 }
+fn pane(s: State, w: f32) -> f32 {
+    if narrow(w) { w } else if s.folded { w - 20.0 } else { w - 268.0 }
+}
+fn content(w: f32) -> f32 { smaller(644.0, w - 32.0) }
+
+fn font(mut v: ui.View<Msg>, color: ui.Color, pt: f32, weight: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(pt, weight) })
+}
+fn label(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, pt: f32, weight: u8) {
+    let style = font(mut v, color, pt, weight)
+    v.text(key, text, style)
+}
+fn small(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    label(mut v, key, text, color, 13.0, ui.FACE_REGULAR)
+}
+fn paragraph(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, pt: f32) {
+    let ft = ui.Font { line_height: pt * 1.47, ..ui.Font.sized(pt, ui.FACE_REGULAR) }
+    let style = v.style(ui.Style { color: .Some(color), font: ft })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+fn centered(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, pt: f32, weight: u8) {
+    let lines = text.split("\n")
+    if lines.len() > 1 {
+        v.col(key, ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+            for i in 0u64..lines.len() {
+                v.row_ix(i, ui.Box { justify: .Center }) { mut v => label(mut v, "text", lines[i], color, pt, weight) }
+            }
+        }
+        return
+    }
+    let ft = ui.Font { line_height: pt * 1.48, ..ui.Font.aligned(pt, weight, .Center) }
+    let style = v.style(ui.Style { color: .Some(color), font: ft, text_align: .Some(.Center) })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+// Cut only at valid UTF-8 boundaries. A single row must never grow into the next one.
+fn shorten(mut v: ui.View<Msg>, text: str, width: f32, pt: f32, weight: u8) -> str {
+    let ft = ui.Font.sized(pt, weight)
+    let max = if text.len > 1024 { text.floor_char_boundary(1024) } else { text.len }
+    let t = text[0..max].clone().split("\n")[0].trim()
+    if t.len == text.len && v.measure_text(t, ft) <= width { return t }
+    let end = width - v.measure_text("…", ft)
+    let lo = 0u64
+    let hi = t.len
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        let b = t.floor_char_boundary(mid)
+        if v.measure_text(t[0..b], ft) <= end { lo = mid } else { hi = mid - 1 }
+    }
+    let prefix = t[0..t.floor_char_boundary(lo)]
+    "$prefix…"
+}
+fn single(mut v: ui.View<Msg>, key: str, text: str, width: f32, color: ui.Color, pt: f32, weight: u8) {
+    let visible = shorten(mut v, text, width, pt, weight)
+    label(mut v, key, visible, color, pt, weight)
+}
+fn space(mut v: ui.View<Msg>, key: str, pt: f32) {
+    v.spacer(key, .Fixed(1.0), .Fixed(pt))
+}
+fn spring(mut v: ui.View<Msg>) { v.spacer("gap", .Fill, .Fixed(1.0)) }
+fn padding(l: f32, t: f32, r: f32, b: f32) -> ui.Insets { ui.Insets { left: l, top: t, right: r, bottom: b } }
+fn fill(mut v: ui.View<Msg>, color: ui.Color, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(color), radius })
+}
+fn line(mut v: ui.View<Msg>, key: str, color: ui.Color) {
+    let style = fill(mut v, color, 0.0)
+    v.rect(key, ui.Box { h: .Fixed(1.0), style })
+}
+fn dot(mut v: ui.View<Msg>, key: str, c: ui.Color, pt: f32) {
+    let style = fill(mut v, c, pt * 0.5)
+    v.rect(key, ui.Box { w: .Fixed(pt), h: .Fixed(pt), style })
+}
+fn box_style(mut v: ui.View<Msg>, bg: ui.Color, edge: ui.Color, r: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(bg), border_w: 1.0, border: .Some(edge), radius: r })
+}
+fn tile(mut v: ui.View<Msg>, p: Palette, selected: bool, radius: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if selected { p.hover } else { ui.Color.clear() }),
+        hover_bg: .Some(p.hover), pressed_bg: .Some(p.ink.with_alpha(0.14)), radius
+    })
+}
+fn button_style(mut v: ui.View<Msg>, p: Palette, tone: Tone, radius: f32) -> ui.StyleId {
+    let bg = if tone == .Blue { p.accent } else if tone == .Danger { p.danger }
+        else if tone == .Plain { p.raised } else if tone == .Subtle { p.surface } else { ui.Color.clear() }
+    let solid = tone == .Blue || tone == .Danger
+    v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(if solid { bg.with_alpha(0.88) } else { p.hover }),
+        pressed_bg: .Some(if solid { bg.with_alpha(0.72) } else { p.ink.with_alpha(0.18) }),
+        radius, border_w: if tone == .Plain { 1.0 } else { 0.0 }, border: .Some(p.line)
+    })
+}
+fn button(s: State, mut v: ui.View<Msg>, key: str, icon: str, text: str, tone: Tone, w: ui.Sizing, h: f32, radius: f32, msg: Msg) {
+    let p = palette(s)
+    let style = button_style(mut v, p, tone, radius)
+    let fg = if tone == .Blue || tone == .Danger { rgb(0xffffff) } else if tone == .Text { p.link } else { p.ink }
+    v.row(key, ui.Box { w, h: .Fixed(h), style, align: .Center, justify: .Center, gap: 7.0, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(text)
+        if !icon.is_empty() { glyph(s, mut v, icon, 18.0) }
+        label(mut v, "label", text, fg, if h > 41.0 { 15.0 } else { 14.0 }, ui.FACE_MEDIUM)
+    }
+}
+fn action(s: State, mut v: ui.View<Msg>, key: str, text: str, tone: Tone, msg: Msg) {
+    button(s, mut v, key, "", text, tone, .Hug, 34.0, 9.0, msg)
+}
+fn icon_button(s: State, mut v: ui.View<Msg>, key: str, icon: str, text: str, tone: Tone, size: f32, msg: Msg) {
+    let style = button_style(mut v, palette(s), tone, size * 0.5)
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg.clone())
+        v.describe_click_label(text)
+        glyph(s, mut v, icon, if size > 29.0 { 18.0 } else { 16.0 })
+    }
+}
+fn control(s: State, mut v: ui.View<Msg>, key: str, field: Field, prompt: str, value: str, pt: f32, framed: bool) {
+    let p = palette(s)
+    let style = v.style(ui.Style {
+        bg: .Some(if framed { p.base } else { ui.Color.clear() }), color: .Some(if value.is_empty() { p.muted } else { p.ink }), caret_ink: .Some(p.accent),
+        border: .Some(p.line), border_w: if framed { 1.0 } else { 0.0 }, radius: 9.0, font: ui.Font.sized(pt, ui.FACE_REGULAR),
+        pad: ui.Insets.xy(if framed { 11.0 } else { 0.0 }, 0.0)
+    })
+    v.field(key, prompt, value, ui.FieldSpec { h: .Fixed(38.0), style }) { move changed =>
+        Msg.Edit(field, move changed)
+    }
+}
+
+fn row_action(s: State, mut v: ui.View<Msg>, key: str, icon: str, text: str, selected: bool, msg: Msg) {
+    let p = palette(s)
+    let style = tile(mut v, p, selected, 10.0)
+    v.row(key, ui.Box { h: .Fixed(36.0), gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style }) { mut v =>
+        v.on_click(msg.clone())
+        if !icon.is_empty() { glyph(s, mut v, icon, 18.0) }
+        label(mut v, "label", text, p.ink, 14.0, ui.FACE_REGULAR)
+    }
+}
+
+fn badge(s: State, mut v: ui.View<Msg>, text: str) {
+    let p = palette(s)
+    let style = fill(mut v, p.tint, 6.0)
+    v.row("badge", ui.Box { w: .Hug, h: .Fixed(20.0), pad: ui.Insets.xy(6.0, 0.0), style, align: .Center, gap: 3.0 }) { mut v =>
+        glyph(s, mut v, "Flask", 13.0)
+        label(mut v, "label", text, p.link, 12.0, ui.FACE_MEDIUM)
+    }
+}
