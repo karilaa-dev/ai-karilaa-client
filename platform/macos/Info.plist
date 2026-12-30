@@ -12,6 +12,11 @@
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleLocalizations</key><array><string>en</string><string>ru</string><string>uk</string></array>
+    <key>SUFeedURL</key><string>https://github.com/karilaa-dev/ai-karilaa-client/releases/latest/download/appcast.xml</string>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>SUAllowsAutomaticUpdates</key><false/>
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
     <key>NSDocumentsFolderUsageDescription</key>

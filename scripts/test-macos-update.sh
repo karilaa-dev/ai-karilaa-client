@@ -28,35 +28,6 @@ team=$(codesign -dv --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
 requirement="anchor apple generic and identifier \"app.karilaa.ai.client\" and certificate leaf[subject.OU] = \"$team\""
 codesign --verify --strict --deep -R="$requirement" "$app"
 [[ $(cat "$app/Contents/Resources/core/VERSION") == "$INSTALLED" ]]
-if [[ -n ${PUBLISHED_WORKER_SHA256:-} ]]; then
-  [[ ${CANDIDATE:-false} == false && $PUBLISHED_WORKER_SHA256 =~ ^[a-f0-9]{64}$ ]]
-  fetch "https://github.com/$repo/releases/latest/download/$asset" -o published.dmg
-  echo "$PUBLISHED_WORKER_SHA256  published.dmg" | shasum -a 256 -c -
-  xcrun stapler validate published.dmg
-  hdiutil attach -readonly -nobrowse -mountpoint "$root/volume" published.dmg
-  current="volume/AI KaRiLaA.app"
-  codesign --verify --deep --strict -R="$requirement" "$current"
-  xcrun stapler validate "$current"
-  echo "Using the signed updater from $(cat "$current/Contents/Resources/core/VERSION")"
-  install -m 755 "$current/Contents/Resources/core/ka-client" "$worker"
-  codesign --verify --strict "$worker"
-  hdiutil detach "$root/volume"
-elif [[ ${CANDIDATE:-false} == true ]]; then
-  echo "Using the candidate worker"
-  install -m 755 "$RUNNER_TEMP/candidate/ka-client" "$worker"
-fi
-# Only the worker changes in the test fixture. The installed version and
-# reference signing identity still come from the older release.
-if [[ ${CANDIDATE:-false} == true || -n ${PUBLISHED_WORKER_SHA256:-} ]]; then
-  code=0
-  "$worker" check-update || code=$?
-  if [[ $code != 10 ]]; then
-    echo "Expected an available update, received $code"
-    fetch --max-time 10 --output /dev/null --write-out 'Release API status %{response_code}\n' \
-      "https://api.github.com/repos/$repo/releases/latest" || true
-    exit 1
-  fi
-fi
 # A user can start the old tray before a release goes live. Force a fresh
 # watcher here and test the web-triggered update separately in all cases.
 python3 - "$worker" <<'PY'
@@ -101,11 +72,6 @@ if codesign --verify --strict --deep -R='identifier "app.karilaa.ai.different"' 
 fi
 spctl --assess --type execute "$app"
 "$app/Contents/MacOS/AI KaRiLaA" --verify
-if [[ -n ${PUBLISHED_WORKER_SHA256:-} ]]; then
-  "$worker" check-update
-  code=0
-  "$worker" update || code=$?
-  [[ $code == 11 ]] || { echo "Expected an already-current result, received $code"; exit 1; }
-  echo "Confirmed no further update is offered"
-fi
+[[ -d "$app/Contents/Frameworks/Sparkle.framework" ]]
+[[ $(plutil -extract SURequireSignedFeed raw "$app/Contents/Info.plist") == true ]]
 echo "Verified signed update from $INSTALLED to $latest"

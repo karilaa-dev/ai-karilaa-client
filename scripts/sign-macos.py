@@ -91,9 +91,14 @@ def sign_app(app, identity):
         raise SystemExit("Missing application executable.")
     # Resources/core includes the Blood worker and its
     # helpers. Include new Mach-O binaries and libraries regardless of suffix.
+    # Preserve Sparkle's framework layout and nested bundle identifiers.
+    # rcodesign recursively signs its helpers and XPC services inside out.
+    framework = contents / "Frameworks/Sparkle.framework"
+    sign(framework, identity, "--for-notarization")
+    run("codesign", "--verify", "--strict", "--deep", framework)
     native = []
     for path in sorted(contents.rglob("*")):
-        if path == main or path.is_symlink() or not path.is_file():
+        if framework in path.parents or path == main or path.is_symlink() or not path.is_file():
             continue
         if b"Mach-O" in run("file", "-b", path).stdout:
             name = re.sub(r"[^A-Za-z0-9.-]", "-", str(path.relative_to(contents)))

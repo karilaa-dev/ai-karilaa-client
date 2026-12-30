@@ -71,7 +71,7 @@ fn disconnect(exe: str, lang: str) -> bool needs { std.sys.Process, Cocoa } {
 }
 
 @derive(Copy)
-struct Tray { button: Obj, login: Obj, access: Obj, update: Obj, refresh: Obj, settings: Obj, close: Obj }
+struct Tray { button: Obj, login: Obj, access: Obj, update: Obj, settings: Obj, close: Obj }
 
 fn translate(tray: Tray, lang: str) needs { Cocoa } {
     Cocoa.caption(tray.settings, ns(settings_title(lang)))
@@ -81,7 +81,7 @@ fn translate(tray: Tray, lang: str) needs { Cocoa } {
 }
 
 @derive(Copy, Eq)
-enum Outcome { Cancel, Disconnect, Restart, Quit }
+enum Outcome { Cancel, Disconnect, Restart, Quit, Update }
 
 // panel.open switches back to a menu-bar app after showing its window.
 // Raise that exact window once, after the policy change or on a new menu click.
@@ -120,8 +120,8 @@ test "selecting Settings again restores the same hidden window" {
 
 /// Blood UI owns the native event pump while its window is open. Keep
 /// refreshing the status item from the worker, including during update checks.
-fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
-    mut worker: std.sys.IoChild, item: Tray) -> Outcome
+fn editor(app: Obj, exe: str, mut s: panel.State,
+    mut worker: std.sys.IoChild, item: Tray, mut discovery: Discovery) -> Outcome
     needs { Cocoa, std.sys.Process, ui.WindowHost } {
     let service = Cocoa.login(Cocoa.services())
     s.login = Cocoa.login_status(service) == 1
@@ -131,13 +131,16 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
     defer save("Appearance", if s.dark { "dark" } else { "light" })
     if !window.valid() { window_failed(s.lang); return .Cancel }
     focus_settings(app, window)
+    let process = Cocoa.process(Cocoa.processes())
     loop {
+        discovery.next = 0.0
+        let scanning = true
         // Keep the network lookup out of the UI thread, and cancel on close.
         let probe = try { std.sys.spawn_io(command(exe, "settings"), std.sys.SpawnOptions.piped())? } catch { _ => return .Cancel }
         defer probe.abort()
         probe.close_stdin()
         s.checking = true
-        panel_updates(item, s)
+        update_controls(item, s.lang, discovery, s.busy)
         window.redraw()
         loop {
             let pool = Cocoa.new_obj(Cocoa.pool_class())
@@ -146,11 +149,14 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
             if active != s.busy {
                 s.busy = active
                 activity(item.button, active, s.lang)
-                panel_updates(item, s)
+                update_controls(item, s.lang, discovery, s.busy)
                 window.redraw()
             }
             Cocoa.check(item.login, if s.login { 1 } else { 0 })
-            if selected(item.refresh) && !s.checking { break }
+            if selected(item.update) {
+                if discovery.available && !s.busy { return .Update }
+                if !discovery.checking { discovery.next = 0.0 }
+            }
             Cocoa.enabled(item.access, s.full || !s.busy)
             if selected(item.close) { return .Quit }
             if selected(item.settings) { focus_settings(app, window) }
@@ -159,7 +165,6 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
                 s.login = Cocoa.login_status(service) == 1
                 window.redraw()
             }
-            if selected(item.update) && !s.busy && s.available && update_app(app, exe, resources, s.lang, false) { return .Quit }
             if selected(item.access) {
                 if s.full {
                     s.full = false
@@ -170,7 +175,8 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
             }
             let done = try { worker.try_wait()?.is_some() } catch { _ => true }
             if done { return .Cancel }
-            if s.checking {
+            let changed = poll_updates(mut discovery, Cocoa.uptime(process))
+            if scanning {
                 let ready = try { probe.try_wait()?.is_some() } catch { _ => true }
                 if ready {
                     let bytes = std.bytes.Bytes.new()
@@ -178,12 +184,17 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
                         let _ = probe.read_stdout_within(mut bytes, 0)?
                         bytes.to_str()?
                     } catch { _ => "" }
-                    s.check_failed = true
                     panel.details(mut s, report)
-                    s.checking = false
-                    panel_updates(item, s)
+                    scanning = false
                     window.redraw()
                 }
+            }
+            s.checking = scanning || discovery.checking
+            s.available = discovery.available
+            s.check_failed = discovery.failed
+            if changed {
+                update_controls(item, s.lang, discovery, s.busy)
+                window.redraw()
             }
             let event = window.step(mut s)
             if event == .None { continue }
@@ -198,7 +209,7 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
                 .Language => {
                     save("ClientLanguage", s.lang)
                     translate(item, s.lang)
-                    panel_updates(item, s)
+                    update_controls(item, s.lang, discovery, s.busy)
                 }
                 .Full => {
                     if !s.full && s.busy { continue }
@@ -223,7 +234,7 @@ fn editor(app: Obj, exe: str, resources: str, mut s: panel.State,
                     return .Restart
                 }
                 .Update => {
-                    if !s.busy && s.available && update_app(app, exe, resources, s.lang, false) { return .Quit }
+                    if !s.busy && s.available { return .Update }
                 }
                 .Refresh => break
             }

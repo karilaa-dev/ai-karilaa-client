@@ -119,6 +119,7 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
     let w = d.owner
     loop {
         refresh(mut activity, mut worker)
+        if d.window.is_none() { finish_scan(mut d) }
         let available = read_flag(mut monitor, d.model.available)
         if d.model.busy != activity.active || d.model.available != available {
             d.model.busy = activity.active
@@ -140,9 +141,10 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
             _ => 0
         }
         let lang = d.model.lang.clone()
-        let action = if event == 9 { menu(w, d.model.login, d.model.full, lang, activity.active, d.model.available) } else { event }
+        let action = if event == 9 { menu(w, d.model.login, d.model.full, lang, activity.active, d.model.available, d.model.checking) } else { event }
         if action == 3 { return .Stop }
         if action == 7 && d.window.is_none() { let _ = open_panel(mut d, false) }
+        if action == 5 && !d.model.available { scan(mut d) }
         if action == 5 && d.model.available {
             close_panel(mut d)
             if update(w, d.base, d.state, lang, mut worker, mut activity, false) { return .Stop }

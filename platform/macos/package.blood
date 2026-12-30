@@ -64,6 +64,9 @@ Package {
             "isMiniaturized",
             "isVisible",
             "ka_menu_select",
+            "ka_sparkle_start",
+            "ka_sparkle_check",
+            "ka_sparkle_install",
             "labelWithString:",
             "mainAppService",
             "makeKeyAndOrderFront:",
@@ -132,6 +135,6 @@ Package {
             "updateWindows",
             "vectorWithX:Y:Z:W:"
         ]
-        macos: Link { frameworks: ["AppKit", "CoreImage", "Foundation", "ServiceManagement"], libs: ["objc"] }
+        macos: Link { c_sources: ["sparkle.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "CoreImage", "Foundation", "ServiceManagement"], libs: ["objc"] }
     }
 }

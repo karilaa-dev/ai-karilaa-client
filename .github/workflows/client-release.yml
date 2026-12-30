@@ -121,6 +121,7 @@ jobs:
           echo "$RUNNER_TEMP/apple-tools" >> "$GITHUB_PATH"
       - name: Sign and notarize the app and disk image
         env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -130,7 +131,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-macos-arm64
-          path: dist/ai-karilaa-macos-arm64.dmg
+          path: |
+            dist/ai-karilaa-macos-arm64.dmg
+            dist/appcast.xml
           if-no-files-found: error
           compression-level: 0
 
@@ -172,7 +175,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          files=(ai-karilaa-windows-x64-setup.exe ai-karilaa-macos-arm64.dmg ai-karilaa-linux-{x86_64,aarch64}.tar.gz)
+          files=(appcast.xml ai-karilaa-windows-x64-setup.exe ai-karilaa-macos-arm64.dmg ai-karilaa-linux-{x86_64,aarch64}.tar.gz)
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
           export GH_REPO="$GITHUB_REPOSITORY"
@@ -180,7 +183,7 @@ jobs:
           [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
           [[ -z $(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[] | .ref') ]]
           cat > notes.md <<'NOTES'
-          **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read your files and run commands as your user. Only pair with a site you trust. The Blood TLS library is pre-alpha and unaudited.
+          **Beta for testing on disposable computers.** While the client runs, the connected website and potentially its owner can read your files and run commands as your user. Only pair with a site you trust. The Blood bindings for AWS-LC are pre-alpha and unaudited.
 
           ### What’s new
 

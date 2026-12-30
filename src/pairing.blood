@@ -67,7 +67,7 @@ fn setup_message(code: u8) -> str {
 }
 
 fn setup_computer(home: str, site: str, name: str, folder: str, input: str) -> u8
-    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    needs { Aws, crypto.Crypto, std.sys.Fs, std.os.Libc, http.Client, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.Clock } {
     if !valid_origin(site) { return 44 }
     if !absolute(folder, windows()) || has_controls(folder) { return 46 }
     let code = input.clone()
@@ -106,13 +106,13 @@ fn validate_setup_field(field: str, value: str) -> u8 {
 }
 
 fn enroll(home: str, site: str, name: str, folder: str, code: str) -> u8
-    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
+    needs { Aws, crypto.Crypto, std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
     let .Some(server) = pairing_key(code) else { return 45 }
     let parts = code.split(".")
     let .Some(secret) = random_secret() else { return 1 }
     defer std.mem.volatile_zero(mut secret)
-    let peer = std.enc.base64_str(std.crypto.x25519_public(secret), .Standard)
-    let key = try { std.crypto.x25519_shared(secret, server)? } catch { _ => return 45 }
+    let peer = std.enc.base64_str(public_key(secret), .Standard)
+    let key = try { shared_key(secret, server)? } catch { _ => return 45 }
     defer std.mem.volatile_zero(mut key)
     let .Some(link) = channel(key, "pair/${parts[2]}/$peer") else { return 1 }
     try { std.sys.Fs.make_dir_all(home)? } catch { _ => return 49 }
@@ -190,7 +190,7 @@ fn paired_with(home: str, cfg: Config) -> bool needs { std.sys.Fs } {
 // A fresh encrypted handshake lets the website remove only this registration.
 // A previous site must never receive capabilities or commands during unlink.
 fn disconnect(home: str, path: str) -> u8
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.os.Libc, std.sys.Stdio } {
+    needs { Aws, crypto.Crypto, tls.Tls, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.os.Libc, std.sys.Stdio } {
     let saved = read_config(home)
     try {
         if std.sys.Fs.exists(path)? { std.os.unlink(path)? }
@@ -203,7 +203,7 @@ fn disconnect(home: str, path: str) -> u8
 }
 
 fn notify_disconnect(cfg: Config) -> bool
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    needs { Aws, crypto.Crypto, tls.Tls, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let challenge = try { std.enc.base64_str(std.sys.Random.bytes(32)?.view_of(), .Standard) } catch { _ => return false }
     let until = http.read_deadline(std.sys.Clock.now(), 4500)
     let conn = try { dial_client(cfg, challenge, 3000)? } catch { _ => return false }

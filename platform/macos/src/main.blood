@@ -55,11 +55,12 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     Cocoa.autoenable(menu, false)
     let login = option(menu, target, sel, tr(lang, "Auto start", "Автозапуск", "Автозапуск"), "power")
     let access = option(menu, target, sel, full_title(lang), "lock.open")
-    let update = option(menu, target, sel, tr(lang, "Update", "Обновить", "Оновити"), "arrow.down.circle")
-    let refresh = option(menu, target, sel, tr(lang, "Check for Updates…", "Проверить обновления…", "Перевірити оновлення…"), "arrow.clockwise")
+    let update = option(menu, target, sel, tr(lang, "Check for Updates…", "Проверить обновления…", "Перевірити оновлення…"), "arrow.clockwise")
     let settings = option(menu, target, sel, settings_title(lang), "gearshape")
     let close = option(menu, target, sel, tr(lang, "Close", "Закрыть", "Закрити"), "xmark.circle")
+    let ready = Cocoa.sparkle_start()
     if verify {
+        if !ready { return 1 }
         // Exercise the native menu and progress callbacks without pairing
         // or touching the build host's user preferences.
         if !verify_setup() { return 1 }
@@ -73,13 +74,13 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         show_install(updating, detail, install)
         if !string(Cocoa.text(updating.text)).contains("Завантаження пакета Codex") ||
             string(Cocoa.text(detail)) != "OpenAI Codex CLI 0.180.0 · 1:04" { return 1 }
-        let tray = Tray { button: update, login, access, update, refresh, settings, close }
+        let tray = Tray { button: update, login, access, update, settings, close }
         if !verify_updates(tray) { return 1 }
         Cocoa.perform(menu, 1)
         if !selected(access) || selected(login) || selected(close) { return 1 }
+        Cocoa.perform(menu, 2)
+        if selected(update) { return 1 }
         Cocoa.perform(menu, 3)
-        if !selected(refresh) || selected(settings) { return 1 }
-        Cocoa.perform(menu, 4)
         if !selected(settings) || selected(close) { return 1 }
         let state = panel.State { site: "https://example.invalid", folder: "/Users/Test/Моя папка", pairing: true }
         panel.details(mut state, "0.0.5\n0.180.0\n0\n1\n")
@@ -95,9 +96,6 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         if !paired || !invoke(exe, "check") {
             if !setup(app, exe, home, paired) { return 0 }
         }
-        let watch = try { std.sys.spawn_io(command(exe, "check-update"), std.sys.SpawnOptions.piped())? } catch { _ => return 1 }
-        defer watch.abort()
-        watch.close_stdin()
         let bar = Cocoa.bar(Cocoa.bars())
         let item = Cocoa.item(bar, -1.0)
         defer Cocoa.remove(bar, item)
@@ -109,7 +107,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         let discovery = Discovery {}
         let show_settings = false
         let setup_again = false
-        let tray = Tray { button, login, access, update, refresh, settings, close }
+        let tray = Tray { button, login, access, update, settings, close }
         loop {
             lang = language()
             translate(tray, lang)
@@ -122,7 +120,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
             update_controls(tray, lang, discovery, busy)
             loop {
                 let active = pipe_flag(mut worker, busy)
-                let changed = poll_updates(exe, mut watch, mut discovery, Cocoa.uptime(process))
+                let changed = poll_updates(mut discovery, Cocoa.uptime(process))
                 if changed || active != busy {
                     if active != busy { busy = active; activity(button, busy, lang) }
                     update_controls(tray, lang, discovery, busy)
@@ -132,10 +130,14 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                 Cocoa.check(login, if enabled { 1 } else { 0 })
                 step(app)
                 if selected(close) { worker.abort(); return 0 }
-                if selected(refresh) && !discovery.checking { discovery.next = 0.0 }
-                if selected(update) && discovery.available && !busy && update_app(app, exe, resources, lang, false) {
-                    worker.abort()
-                    return 0
+                if selected(update) {
+                    if discovery.available && !busy && ready {
+                        worker.abort()
+                        Cocoa.sparkle_install()
+                        discovery = Discovery {}
+                        break
+                    }
+                    if !discovery.checking { discovery.next = 0.0 }
                 }
                 if selected(login) { toggle_login(service, lang) }
                 let toggle = selected(access)
@@ -152,13 +154,13 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                     state.available = discovery.available
                     state.check_failed = discovery.failed
                     if toggle { panel.request_full(mut state) }
-                    let result = editor(app, exe, resources, mut state, mut worker, tray)
+                    let result = editor(app, exe, mut state, mut worker, tray, mut discovery)
                     busy = state.busy
-                    // A completed Settings check supersedes any older tray probe.
-                    if !state.checking || state.available != discovery.available {
-                        discovery.available = state.available
-                        let code: u8 = if state.check_failed { 1 } else if state.available { 10 } else { 0 }
-                        checked(mut discovery, code, Cocoa.uptime(process))
+                    if result == .Update && ready {
+                        worker.abort()
+                        Cocoa.sparkle_install()
+                        discovery = Discovery {}
+                        break
                     }
                     lang = state.lang.clone()
                     update_controls(tray, lang, discovery, busy)
@@ -185,7 +187,8 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                         break
                     }
                     if task == 44 {
-                        if update_app(app, exe, resources, lang, true) { return 0 }
+                        if ready { Cocoa.sparkle_install() }
+                        discovery = Discovery {}
                         break
                     }
                     if task == 45 {

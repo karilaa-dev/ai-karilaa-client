@@ -1,0 +1,128 @@
+namespace karilaa
+
+const SITE_HOST: str = "aitg.karilaa.dev"
+const SITE: str = "https://aitg.karilaa.dev"
+const MAX_ROUTES: u64 = 12
+
+const UNREACHABLE: u64 = 99999
+
+struct Route { address: str, latency: u64 = UNREACHABLE }
+
+fn public_address(address: str) -> bool {
+    http.parse_ip(address) is Option.Some { value: http.Ip.V4 { .. } } && !http.is_private(address)
+}
+
+fn add_route(mut routes: Vec<Route>, address: str) {
+    if routes.len() >= MAX_ROUTES || !public_address(address) { return }
+    let ip = try { std.sys.IpAddr.parse(address)?.text() } catch { _ => return }
+    for route in routes { if route.address == ip { return } }
+    routes.push(Route { address: ip })
+}
+
+fn answers(mut routes: Vec<Route>, json: str) {
+    try {
+        let doc = std.json.Value.parse(json)?
+        if doc.get("Status")?.as_u64() != .Some(0) { return }
+        let records = doc.get("Answer")?
+        for i in 0u64..records.len() {
+            let record = records.at(i)?
+            let kind = record.get("type")?.as_u64() ?? 0
+            if kind == 1 { add_route(mut routes, field_str(record, "data")) }
+        }
+    } catch { _ => () }
+}
+
+// Override only name resolution. The original hostname still drives TLS
+// verification, SNI and the HTTP Host header.
+layer SiteLookup(address: str): http.HostLookup needs { http.HostLookup } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        if host != SITE_HOST || address.is_empty() { return http.HostLookup.resolve(host)? }
+        [address.clone()]
+    }
+}
+
+fn regional(subnet: str) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    provide { http.ClientFetch(http.ClientFetchConfig {}) } {
+        try {
+            let req = http.ClientRequest.get("https://dns.google/resolve?name=$SITE_HOST&type=A&edns_client_subnet=$subnet")
+                .with_timeout(http.ClientTimeout { total_ms: 1600 }).with_max_response_bytes(16384)
+            let response = http.Client.execute(req)?
+            if response.status != 200 { return "" }
+            response.text()?
+        } catch { _ => "" }
+    }
+}
+
+fn probe(address: str) -> u64 needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    if !public_address(address) { return UNREACHABLE }
+    provide { SiteLookup(address) } {
+        provide { http.ClientFetch(http.ClientFetchConfig {}) } {
+            let timer = std.time.Timer.start()
+            try {
+                let req = http.ClientRequest.head("$SITE/").with_timeout(http.ClientTimeout { total_ms: 1500 })
+                    .with_max_response_bytes(4096)
+                let response = http.Client.execute(req)?
+                if response.status >= 200 && response.status < 400 { timer.elapsed_ms() } else { UNREACHABLE }
+            } catch { _ => UNREACHABLE }
+        }
+    }
+}
+
+fn rank(mut routes: Vec<Route>) {
+    routes.sort_by_key(|route: Route| -> u64 { route.latency })
+    // When every probe failed, use ordinary DNS immediately.
+    if !routes.is_empty() && routes[0].latency == UNREACHABLE { routes.clear() }
+}
+
+fn discover(site: str) -> Vec<Route>
+    needs { std.tasks.Tasks, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let routes = Vec.new<Route>()
+    // Never send a custom pairing host, invitation or device identity to a resolver.
+    if site != SITE && site != "$SITE:443" { return routes }
+    scope {
+        // Public resolver prefixes request both geographic views without
+        // putting the computer's own network prefix in the ECS parameter.
+        let us = fork { regional("8.8.8.0/24") }
+        let ru = fork { regional("77.88.8.0/24") }
+        let local = try { http.HostLookup.resolve(SITE_HOST)? } catch { _ => Vec.new<str>() }
+        for address in local { add_route(mut routes, address) }
+        answers(mut routes, std.tasks.Task.join_ok<str>(move us))
+        answers(mut routes, std.tasks.Task.join_ok<str>(move ru))
+    }
+    let start = std.time.Timer.start()
+    for i in 0u64..routes.len() {
+        if start.elapsed_ms() >= 3000 { break }
+        let latency = probe(routes[i].address)
+        routes[i].latency = latency
+    }
+    rank(mut routes)
+    routes
+}
+
+test "regional DNS merges public IPv4 addresses and rejects local, IPv6 or malformed targets" {
+    let routes = Vec.new<Route>()
+    add_route(mut routes, "8.8.8.8")
+    answers(mut routes, "{\"Status\":0,\"Answer\":[{\"type\":1,\"data\":\"8.8.8.8\"},{\"type\":28,\"data\":\"2606:4700:4700::1111\"},{\"type\":5,\"data\":\"9.9.9.9\"}]}")
+    answers(mut routes, "not json")
+    answers(mut routes, "{\"Status\":2,\"Answer\":[{\"type\":1,\"data\":\"9.9.9.9\"}]}")
+    for address in ["localhost", "127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "fe80::1", "fc00::1"] {
+        add_route(mut routes, address)
+    }
+    assert routes.len() == 1
+    assert routes[0].address == "8.8.8.8"
+}
+
+test "the quickest HTTPS route wins and failed probes fall back to system DNS" {
+    let routes = Vec.new<Route>()
+    routes.push(Route { address: "8.8.8.8" })
+    routes.push(Route { address: "1.1.1.1", latency: 82 })
+    routes.push(Route { address: "9.9.9.9", latency: 23 })
+    rank(mut routes)
+    assert routes[0].address == "9.9.9.9"
+    assert routes[1].address == "1.1.1.1"
+    assert routes[2].address == "8.8.8.8"
+    routes[0].latency = UNREACHABLE
+    routes[1].latency = UNREACHABLE
+    rank(mut routes)
+    assert routes.is_empty()
+}

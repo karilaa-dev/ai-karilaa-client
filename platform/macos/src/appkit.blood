@@ -10,6 +10,9 @@ struct Size { width: f64, height: f64 }
 struct Rect { x: f64, y: f64, width: f64, height: f64 }
 
 extern service Cocoa {
+    fn sparkle_start() -> bool = "ka_sparkle_start"
+    fn sparkle_check(start: bool) -> u8 = "ka_sparkle_check"
+    fn sparkle_install() = "ka_sparkle_install"
     @objc_class("NSProcessInfo") fn processes() -> Obj;
     @objc_class("NSLocale") fn locales() -> Obj;
     @objc_class("NSUserDefaults") fn preferences() -> Obj;

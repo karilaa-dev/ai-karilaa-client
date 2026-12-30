@@ -7,11 +7,11 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = "0.0.26"
+VERSION = "0.0.28"
 ARCHIVES = {
-    "linux": ("linux-x86_64.tar.gz", "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"),
-    "darwin": ("macos-arm64.tar.gz", "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028"),
-    "win32": ("windows-x86_64.zip", "99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb"),
+    "linux": ("linux-x86_64.tar.gz", "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"),
+    "darwin": ("macos-arm64.tar.gz", "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1"),
+    "win32": ("windows-x86_64.zip", "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"),
 }
 base = f"https://github.com/anomalyco/blood/releases/download/v{VERSION}"
 directory = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
@@ -29,12 +29,12 @@ def fetch(url, digest):
 
 suffix, checksum = ARCHIVES[sys.platform]
 if sys.platform == "linux" and platform.machine() == "aarch64":
-    suffix, checksum = "linux-arm64.tar.gz", "5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870"
+    suffix, checksum = "linux-arm64.tar.gz", "657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce"
 archive = fetch(f"{base}/blood-{VERSION}-{suffix}", checksum)
 if sys.platform == "win32":
     installer = fetch(f"https://raw.githubusercontent.com/anomalyco/blood/v{VERSION}/tools/install/install.ps1",
-                      "1c80c4dfb0140b60b75ca2821d3651321e045806b4325b7913be9db40be9d156")
-    sums = fetch(f"{base}/SHA256SUMS.txt", "52d9e93dadad7a858957e3ec37fc831cbd6251f8b777c04eb5026dcd41285f61")
+                      "f61a2ef0cac6a53b01fede3aec66e14a67085d99371b6b1c7f7e8d3a12a784af")
+    sums = fetch(f"{base}/SHA256SUMS.txt", "4aeba791cf32f29ca111e3b9774d04d0cbb91a7f79244fd4e271384c8a890150")
     subprocess.run(["pwsh", "-NoProfile", "-File", installer, "-Version", VERSION, "-InstallRoot", root,
                     "-NoPathUpdate", "-ArchivePath", archive, "-ChecksumsPath", sums, "-ExpectedSha256", checksum],
                    check=True)

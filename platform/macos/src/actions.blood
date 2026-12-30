@@ -107,38 +107,6 @@ fn activity(button: Obj, busy: bool, lang: str) needs { Cocoa } {
     Cocoa.tooltip(button, ns(label))
 }
 
-fn update_app(app: Obj, exe: str, resources: str, lang: str, confirmed: bool) -> bool needs { Cocoa, std.sys.Process } {
-    Cocoa.activate(app, true)
-    let alert = Cocoa.new_obj(Cocoa.alerts())
-    defer Cocoa.release(alert)
-    Cocoa.title(alert, ns(tr(lang, "Update AI KaRiLaA?", "Обновить AI KaRiLaA?", "Оновити AI KaRiLaA?")))
-    Cocoa.detail(alert, ns(tr(lang,
-        "Download the signed release from GitHub, verify it and restart the app. Your settings and pairing will be kept.",
-        "Скачать подписанную версию с GitHub, проверить её и перезапустить приложение. Настройки и подключение сохранятся.",
-        "Завантажити підписану версію з GitHub, перевірити її та перезапустити програму. Налаштування й підключення збережуться.")))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Update", "Обновить", "Оновити")))
-    let _ = Cocoa.button(alert, ns(tr(lang, "Cancel", "Отмена", "Скасувати")))
-    if !confirmed && Cocoa.modal(alert) != 1000 { return false }
-    let state = panel.State { lang: lang.clone() }
-    let code = run_progress(app, exe, "update", tr(lang, "Updating…", "Обновление…", "Оновлення…"), mut state)
-    if code != 0 { notify(update_error(lang, code)); return false }
-    // Give the old single-instance application time to quit. Pass the
-    // installed path as an argument so spaces and shell characters stay data.
-    let cmd = std.sys.command("/bin/sh")
-    let dollar = "$"
-    cmd.args = ["-c", "sleep 1 && exec /usr/bin/open \"${dollar}1\"", "karilaa", "$resources/../.."]
-    let options = std.sys.SpawnOptions.piped()
-    options.detached = true
-    options.stdout = .Null
-    options.stderr = .Null
-    let opener = try { std.sys.spawn_io(cmd, options)? } catch { _ => return true }
-    match std.sys.IoChild.detach(move opener) {
-        .Ok { value: _ } => (),
-        std.Result.Err { error: std.sys.IoDetachError { child, error: _ } } => child.abort(),
-    }
-    true
-}
-
 // Pump the same window while helpers run. The worker's output is private
 // except for the allowlisted progress stream used by the shared panel.
 fn panel_task(mut window: panel.Window, mut s: panel.State, exe: str, action: str, label: str, data: str) -> u8

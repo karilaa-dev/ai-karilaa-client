@@ -1,8 +1,7 @@
 namespace karilaa
 
-
 fn dial_client(cfg: Config, challenge: str, timeout: u64) -> http.WsConn
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { http.WsConnError } {
+    needs { tls.Tls, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { http.WsConnError } {
     let headers: Vec<(str, str)> = [("X-Client-Protocol", "2"), ("X-Device-Key", cfg.Peer.clone()),
         ("X-Device-Nonce", challenge.clone())]
     let url = "ws${cfg.Origin[4..cfg.Origin.len()]}/api/device/live"
@@ -13,7 +12,7 @@ fn dial_client(cfg: Config, challenge: str, timeout: u64) -> http.WsConn
 }
 
 fn connect(home: str, cfg: Config, full: bool, tray: bool, mut maintenance: u8) -> bool
-    needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
+    needs { Aws, crypto.Crypto, tls.Tls, Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Process, std.os.Libc, std.sys.Env } {
     let challenge = try { std.enc.base64_str(std.sys.Random.bytes(32)?.view_of(), .Standard) } catch { _ => return false }
     let caps = capabilities(home, full, tray)
     if windows() && caps.sandbox != "mxc" && caps.sandbox != "elevated" { return false }
@@ -49,7 +48,7 @@ fn finish(id: str, mut children: Vec<Executor>, mut files: Vec<Upload>) needs { 
 }
 
 fn apply(home: str, cfg: Config, secret: [u8; 32], req: Request, action: str, mut children: Vec<Executor>, mut files: Vec<Upload>, mut reply: Reply) -> bool
-    needs { Rename, std.sys.Random, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    needs { Aws, crypto.Crypto, Rename, std.sys.Random, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
     if action == "deny" { return false }
     if action == "close" {
         finish(req.session, mut children, mut files)
@@ -60,7 +59,7 @@ fn apply(home: str, cfg: Config, secret: [u8; 32], req: Request, action: str, mu
         "create" => { reply.folder = folder; true },
         "select" => { reply.folder = folder; true },
         "open" => start_child(home, req, mut children),
-        "key" => { reply.data = std.enc.base64_str(std.crypto.x25519_public(secret), .Standard); true },
+        "key" => { reply.data = std.enc.base64_str(public_key(secret), .Standard); true },
         "write" | "upload" => put_chunk(mut files, secret, req, cfg.Key, mut reply),
         "publish" => publish_upload(mut files, req),
         "discard-upload" => discard_upload(cfg.Key, req, mut reply),
@@ -73,7 +72,7 @@ fn apply(home: str, cfg: Config, secret: [u8; 32], req: Request, action: str, mu
 // A Codex child can exit or reject an operation independently of other chats.
 // Retire only that pipe, then let the server report the scoped error.
 fn fail_child(id: str, error: str, mut link: Channel, mut sessions: Set<str>, mut children: Vec<Executor>, mut conn: http.WsConn) -> bool
-    needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { crypto.Crypto, tls.Tls, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let _ = sessions.remove(id)
     for i in 0u64..children.len() {
         if children[i].id != id { continue }
@@ -97,7 +96,7 @@ fn signal_activity(busy: bool) needs { std.sys.Stdio } {
 // One loop owns every pipe and WebSocket. Wait for server heartbeats while
 // idle and interleave bounded pipe reads with messages during live turns.
 fn serve(home: str, cfg: Config, caps: Capabilities, tray: bool, mut maintenance: u8, mut link: Channel, mut conn: http.WsConn, mut children: Vec<Executor>, mut files: Vec<Upload>) -> bool
-    needs { Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
+    needs { Aws, crypto.Crypto, tls.Tls, Rename, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Env } {
     let .Some(secret) = random_secret() else { return false }
     defer std.mem.volatile_zero(mut secret)
     let sessions = Set.new<str>()
