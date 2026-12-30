@@ -15,64 +15,8 @@ $work = switch ($phase) {
 }
 $files = Join-Path $work "app"
 $core = Join-Path $files "core"
-$icons = Join-Path $root "assets"
-$icon = Join-Path $work "logo.ico"
 $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Expected a numeric client version" }
-
-# Keep the original logo for idle. Render a high-contrast green indicator at
-# both source resolutions so Windows can rescale it with the display.
-function Write-ClientIcon([string]$Path, [switch]$Busy) {
-    $frames = [Collections.Generic.List[byte[]]]::new()
-    $images = [ordered]@{ "favicon.png" = 64; "icon-192.png" = 192 }
-    foreach ($item in $images.GetEnumerator()) {
-        $source = Join-Path $icons $item.Key
-        if (!$Busy) {
-            $frames.Add([IO.File]::ReadAllBytes($source))
-            continue
-        }
-        $logo = [Drawing.Image]::FromFile($source)
-        $size = $item.Value
-        $frame = [Drawing.Bitmap]::new($size, $size)
-        $stream = [IO.MemoryStream]::new()
-        $graphics = [Drawing.Graphics]::FromImage($frame)
-        $green = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(74, 222, 128))
-        try {
-            $graphics.DrawImage($logo, 0, 0, $size, $size)
-            $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            $graphics.FillEllipse([Drawing.Brushes]::Black, $size / 2, $size / 2, $size / 2, $size / 2)
-            $graphics.FillEllipse($green, $size * 9 / 16, $size * 9 / 16, $size * 3 / 8, $size * 3 / 8)
-            $frame.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
-            $frames.Add($stream.ToArray())
-        } finally {
-            $green.Dispose()
-            $graphics.Dispose()
-            $frame.Dispose()
-            $stream.Dispose()
-            $logo.Dispose()
-        }
-    }
-    $writer = [IO.BinaryWriter]::new([IO.File]::Create($Path))
-    try {
-        $writer.Write([uint16]0)
-        $writer.Write([uint16]1)
-        $writer.Write([uint16]$frames.Count)
-        $offset = 6 + $frames.Count * 16
-        $i = 0
-        foreach ($size in $images.Values) {
-            $length = $frames[$i++].Length
-            $writer.Write([byte[]]@($size, $size, 0, 0))
-            $writer.Write([uint16]1)
-            $writer.Write([uint16]32)
-            $writer.Write([uint32]$length)
-            $writer.Write([uint32]$offset)
-            $offset += $length
-        }
-        foreach ($frameBytes in $frames) { $writer.Write($frameBytes) }
-    } finally {
-        $writer.Dispose()
-    }
-}
 
 function Install-WinSparkle {
     $zip = Join-Path $work "WinSparkle.zip"
@@ -96,10 +40,10 @@ function New-ClientStage {
     if (!(Test-Path "$core\ka-client.exe")) { throw "Missing client core" }
 
     Install-WinSparkle
-    Add-Type -AssemblyName System.Drawing.Common
-    Write-ClientIcon -Path $icon
-    Copy-Item $icon "$files\logo.ico"
-    Write-ClientIcon -Path "$files\logo-busy.ico" -Busy
+    if ((Get-FileHash "$root\assets\logo.ico").Hash -ne (Get-FileHash "$root\platform\windows\logo.ico").Hash) {
+        throw "Worker and tray icons differ. Run scripts/refresh-icons.sh."
+    }
+    Copy-Item "$root\platform\windows\logo.ico", "$root\platform\windows\logo-busy.ico", "$root\assets\logo.rgba" $files
     Push-Location "$root\platform"
     try {
         blood pkg fetch
@@ -115,13 +59,13 @@ function New-ClientStage {
 
 try {
     if ($phase -ne 'Pack') { New-ClientStage }
-    foreach ($file in @($icon, "$files\AI KaRiLaA.exe", "$core\ka-client.exe", "$core\WinSparkle.dll", "$files\logo.ico", "$files\logo-busy.ico")) {
+    foreach ($file in @("$files\logo.rgba", "$files\AI KaRiLaA.exe", "$core\ka-client.exe", "$core\WinSparkle.dll", "$files\logo.ico", "$files\logo-busy.ico")) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing staging file $file" }
     }
     if ($phase -ne 'Stage') {
         # Signers can replace the staged binaries between calls. Pack them verbatim.
         New-Item -ItemType Directory -Force $dist | Out-Null
-        ISCC.exe "/DVersion=$version" "/DIcon=$icon" "/DFiles=$files" "/DDestination=$dist" "$root\platform\windows\setup.iss"
+        ISCC.exe "/DVersion=$version" "/DFiles=$files" "/DDestination=$dist" "$root\platform\windows\setup.iss"
         if ($LASTEXITCODE) { throw "Installer build failed" }
     }
 } finally {

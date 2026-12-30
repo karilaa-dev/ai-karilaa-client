@@ -51,11 +51,15 @@ test "switching website clears the approval code but preserves app permissions" 
 test "settings and setup render at minimum size in all languages" {
     for lang in ["en", "ru", "uk"] {
         for page in [0u8, 1u8, 2u8] {
-            let s = State { lang: lang.clone(), page, dark: page != 1, manual: true,
+            let s = State { lang: lang.clone(), page, dark: page != 1, manual: true, logo: ui.ImageId { raw: 1 },
                 site: "https://aitg.karilaa.dev", folder: "/Users/test/Documents/AI KaRiLaA" }
             let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
             let host = ui.Window.headless(theme(s))
             let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+            let brand = ui.key("window").child("sidebar").child("brand")
+            let logo = w.rect_of(brand.child("logo")) ?? ui.Rect.zero()
+            let name = w.rect_of(brand.child("identity").child("name")) ?? ui.Rect.zero()
+            assert logo.w == 32.0 && logo.right() < name.x && name.right() <= 206.0
             assert w.slab.v.decl.find(ui.key("window").child("content")).is_some()
         }
     }
@@ -97,11 +101,16 @@ test "Windows prerequisites render and the default action follows the verified s
     for lang in ["en", "ru", "uk"] {
         for stage in [Prerequisite.Checking, Prerequisite.Codex, Prerequisite.Blocked, Prerequisite.Ready] {
             let s = State { wizard: true, pairing: true, prerequisite: stage, lang: lang.clone(),
-                dark: lang != "ru", install_error: if stage == .Blocked { 44 } else { 0 } }
+                logo: ui.ImageId { raw: 1 }, dark: lang != "ru", install_error: if stage == .Blocked { 44 } else { 0 } }
             let w = ui.Scene.open<Msg>(128, 792.0, 480.0)
             let host = ui.Window.headless(theme(s))
             let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
             let content = ui.key("window").child("content")
+            let top = ui.key("window").child("top")
+            let logo = w.rect_of(top.child("logo")) ?? ui.Rect.zero()
+            let pair = w.rect_of(top.child("pair")) ?? ui.Rect.zero()
+            let language = w.rect_of(top.child("language")) ?? ui.Rect.zero()
+            assert logo.w == 32.0 && pair.w > 0.0 && pair.right() < language.x && language.right() <= 712.0
             assert w.slab.v.decl.find(content.child("requirements")).is_some()
             assert !w.slab.v.decl.find(content.child("connection")).is_some()
             w.input_with(mut s, ui.Input.Key { key: .Enter }, draw, on)

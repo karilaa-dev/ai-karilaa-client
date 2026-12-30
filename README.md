@@ -141,6 +141,8 @@ blood load .
 blood test
 ```
 
+After changing the PNG logos in `assets/`, run `./scripts/refresh-icons.sh` with ImageMagick 7 and commit the generated Windows icons, installer artwork and shared panel texture. Regular builds use the checked-in resources.
+
 Build on the target platform. The scripts produce local test packages in `dist/`.
 
 | Target | Build command | Additional tools |

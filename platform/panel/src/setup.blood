@@ -9,6 +9,7 @@ fn setup_window(s: State, mut v: ui.View<Msg>, background: ui.StyleId) {
     let footer = v.style(ui.Style { bg: .Some(p.card) })
     v.col("window", ui.Box { h: .Fill, align: .Center, style: background }) { mut v =>
         v.row("top", ui.Box { w: .Fixed(632.0), h: .Fixed(72.0), align: .Center, gap: 14.0 }) { mut v =>
+            app_logo(s, mut v)
             if s.resume {
                 let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.ink) })
                 v.text("brand", "AI KaRiLaA", title)

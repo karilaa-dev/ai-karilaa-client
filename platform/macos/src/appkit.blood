@@ -64,6 +64,9 @@ extern service Cocoa {
     @objc_class("NSMenu") fn menus() -> Obj;
     @objc_class("NSDate") fn dates() -> Obj;
     @objc_class("NSImage") fn images() -> Obj;
+    @objc_class("NSImageView") fn image_views() -> Obj;
+    @objc("applicationIconImage") fn app_image(app: Obj) -> Obj;
+    @objc("imageViewWithImage:") fn image_view(cls: Obj, image: Obj) -> Obj;
     @objc_class("NSObject") fn objects() -> Obj;
     @objc_class("NSURL") fn urls() -> Obj;
     @objc_class("CIFilter") fn filters() -> Obj;
