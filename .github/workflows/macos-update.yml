@@ -1,22 +1,14 @@
-name: Verify published Mac update
+name: Verify migration from a pre-Sparkle Mac client
 on:
   workflow_dispatch:
     inputs:
-      candidate:
-        description: Try the updater from source on a disposable copy of the older app
-        type: boolean
-        default: false
-      published_worker_sha256:
-        description: Optionally use the worker from the latest signed disk image with this SHA256
-        type: string
-        required: false
       installed:
         description: Older signed release version without v
-        default: '0.0.5'
+        default: '0.0.11'
         required: true
       sha256:
         description: SHA256 of that release's Apple Silicon disk image
-        default: '1b9d6a9c45cc311b49f67f2e02fcb11c62a81d9ef3d907e715632fc49b894d42'
+        default: '300ab3d92b91795845854431b31be5753c1b8f0b1373dca6fd586509e92a300d'
         required: true
 
 permissions:
@@ -30,15 +22,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/client-setup
-        if: inputs.candidate
-      - name: Build candidate updater
-        if: inputs.candidate
-        run: ./scripts/build-core.sh "$RUNNER_TEMP/candidate"
       - name: Test the published updater with a disposable installation
         env:
-          CANDIDATE: ${{ inputs.candidate }}
-          PUBLISHED_WORKER_SHA256: ${{ inputs.published_worker_sha256 }}
           INSTALLED: ${{ inputs.installed }}
           DIGEST: ${{ inputs.sha256 }}
         run: bash scripts/test-macos-update.sh

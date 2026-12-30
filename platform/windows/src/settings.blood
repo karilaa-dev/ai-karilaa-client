@@ -5,6 +5,7 @@ namespace tray
 struct Desktop {
     base: str, state: str, exe: str, owner: u64,
     model: panel.State,
+    launch: panel.Launch = .Checking,
     window: Option<panel.Window> = .None,
     scan: Option<std.sys.IoChild> = .None,
 }
@@ -108,6 +109,7 @@ fn close_panel(mut d: Desktop) needs { ui.WindowHost, std.sys.Process } {
     d.model.pair_error = ""
     d.model.all_users = false
     d.model.progress = ""
+    d.model.offer = false
     d.model.pairing = false
     d.model.wizard = false
     d.model.resume = false
@@ -214,7 +216,7 @@ fn dialog_task(mut d: Desktop, cmd: std.sys.Command, input: str, browser: bool, 
 }
 
 fn dispose(move d: Desktop) needs { ui.WindowHost, std.sys.Process } {
-    let Desktop { base: _, state: _, exe: _, owner: _, model: _, window, scan } = move d
+    let Desktop { base: _, state: _, exe: _, owner: _, model: _, launch: _, window, scan } = move d
     if move scan is .Some(child) { child.abort() }
     if move window is .Some(win) { win.close() }
 }

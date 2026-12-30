@@ -163,7 +163,7 @@ fn pair(mut window: panel.Window, mut s: panel.State, exe: str) -> u8
     panel_task(mut window, mut s, exe, "setup", label, data)
 }
 
-fn setup(app: Obj, exe: str, home: str, paired: bool) -> bool
+fn setup(app: Obj, exe: str, home: str, paired: bool, mut discovery: Discovery) -> bool
     needs { Cocoa, std.sys.Process, std.sys.Env, ui.WindowHost } {
     let s = read_settings(exe, home, true)
     s.resume = paired
@@ -173,12 +173,24 @@ fn setup(app: Obj, exe: str, home: str, paired: bool) -> bool
     defer window.close()
     if !window.valid() { window_failed(s.lang); return false }
     if !requirements(mut window, mut s, exe, false) { return false }
+    let process = Cocoa.process(Cocoa.processes())
     loop {
         let pool = Cocoa.new_obj(Cocoa.pool_class())
         defer Cocoa.drain(pool)
+        let _ = poll_updates(mut discovery, Cocoa.uptime(process))
+        if panel.take_offer(mut discovery.launch, false) {
+            s.offer = true
+            s.available = true
+            window.redraw()
+        }
         let action = window.step(mut s)
         if action == .None { continue }
         window.redraw()
+        if s.offer {
+            s.offer = false
+            if action == .Update { Cocoa.sparkle_install(true) }
+            continue
+        }
         if action == .Cancel { return false }
         if action == .Language { save("ClientLanguage", s.lang); continue }
         if action == .Disconnect && s.resume {

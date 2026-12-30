@@ -238,6 +238,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let p = palette(s)
     let background = v.style(ui.Style { bg: .Some(p.bg) })
     v.key(.Escape, ui.Mods {}, .Cancel)
+    if s.offer { update_offer(s, mut v, background); return }
     if s.warning != .None { warning(s, mut v, background); return }
     if !s.progress.is_empty() && s.prerequisite == .Off {
         let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })

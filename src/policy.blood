@@ -89,7 +89,7 @@ test "snapshot capture requires a lowercase SHA-256 digest of the native image r
     let req = Request { action: "snapshot", mode: "auto", folder: "/work", path: "scene.png", limit: 100,
         snapshot: .Some("00000000-0000-0000-0000-000000000001") }
     assert decide(req, false, false, mut sessions) == "deny"
-    let digest = std.enc.hex_str(std.crypto.sha256("image"))
+    let digest = "6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d"
     for bad in [digest[0..63].clone(), "A${digest[1..64]}", "z${digest[1..64]}", "${digest}0"] {
         req.snapshotSha256 = bad.clone()
         assert decide(req, false, false, mut sessions) == "deny"

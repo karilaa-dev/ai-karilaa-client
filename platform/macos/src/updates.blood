@@ -3,137 +3,62 @@ namespace status
 // Keep the most recent verified answer across network failures. In particular,
 // a failed refresh must not hide an update already found by Settings.
 struct Discovery {
+    launch: panel.Launch = .Checking,
     available: bool = false,
-    checking: bool = true,
+    checking: bool = false,
     failed: bool = false,
     next: f64 = 0.0,
 }
 
 fn checked(mut d: Discovery, code: u8, now: f64) {
+    panel.launch_result(mut d.launch, code == 10)
     d.checking = false
     d.failed = code != 0 && code != 10
     if !d.failed { d.available = code == 10 }
     d.next = now + if d.failed { 60.0 } else { 600.0 }
 }
 
-fn poll_updates(exe: str, mut watch: std.sys.IoChild, mut d: Discovery, now: f64) -> bool
-    needs { std.sys.Process } {
-    if d.checking {
-        let result = try { watch.try_wait()? } catch { _ => { checked(mut d, 1, now); return true } }
-        let .Some(exit) = result else { return false }
-        checked(mut d, match exit { .Code { code } => code, _ => 1 }, now)
-        return true
-    }
-    if now < d.next { return false }
-    let child = try { std.sys.spawn_io(command(exe, "check-update"), std.sys.SpawnOptions.piped())? }
-        catch { _ => { checked(mut d, 1, now); return true } }
-    child.close_stdin()
-    std.mem.replace(mut watch, move child).abort()
-    d.checking = true
+fn poll_updates(mut d: Discovery, now: f64) -> bool needs { Cocoa } {
+    if !d.checking && now < d.next { return false }
+    let code = Cocoa.sparkle_check(!d.checking)
+    if code == 1 {
+        if d.checking { return false }
+        d.checking = true
+    } else { checked(mut d, code, now) }
     true
 }
 
 fn update_controls(tray: Tray, lang: str, d: Discovery, busy: bool) needs { Cocoa } {
     let pool = Cocoa.new_obj(Cocoa.pool_class())
     defer Cocoa.drain(pool)
-    let update = tray.update
-    let refresh = tray.refresh
-    let available = d.available
-    let checking = d.checking
-    let failed = d.failed
-    let label = if available && busy {
-        tr(lang, "Update unavailable while busy", "Обновление недоступно во время работы", "Оновлення недоступне під час роботи")
-    } else if available {
-        tr(lang, "Install Update…", "Установить обновление…", "Установити оновлення…")
-    } else if checking {
+    let label = if d.available && busy {
+        tr(lang, "Update when idle", "Обновление после завершения работы", "Оновлення після завершення роботи")
+    } else if d.available {
+        tr(lang, "Update…", "Обновить…", "Оновити…")
+    } else if d.checking {
         tr(lang, "Checking for updates…", "Проверяем обновления…", "Перевіряємо оновлення…")
-    } else if failed {
-        tr(lang, "Couldn’t check for updates", "Не удалось проверить обновления", "Не вдалося перевірити оновлення")
-    } else {
-        tr(lang, "Up to date", "Установлена последняя версия", "Установлено останню версію")
-    }
-    Cocoa.caption(update, ns(label))
-    Cocoa.enabled(update, available && !busy)
-    let action = if checking && available {
-        tr(lang, "Checking for updates…", "Проверяем обновления…", "Перевіряємо оновлення…")
-    } else if failed && !checking {
+    } else if d.failed {
         tr(lang, "Retry Update Check", "Проверить ещё раз", "Перевірити ще раз")
     } else {
         tr(lang, "Check for Updates…", "Проверить обновления…", "Перевірити оновлення…")
     }
-    Cocoa.caption(refresh, ns(action))
-    Cocoa.enabled(refresh, !checking)
-}
-
-fn panel_updates(tray: Tray, s: panel.State) needs { Cocoa } {
-    let d = Discovery { checking: s.checking, available: s.available, failed: s.check_failed }
-    update_controls(tray, s.lang, d, s.busy)
+    Cocoa.caption(tray.update, ns(label))
+    Cocoa.enabled(tray.update, if d.available { !busy } else { !d.checking })
 }
 
 fn verify_updates(tray: Tray) -> bool needs { Cocoa } {
-    let update = tray.update
-    let refresh = tray.refresh
-    let d = Discovery {}
+    let d = Discovery { checking: true }
     update_controls(tray, "en", d, false)
-    if Cocoa.is_enabled(update) || Cocoa.is_enabled(refresh) { return false }
+    if Cocoa.is_enabled(tray.update) { return false }
     checked(mut d, 0, 5.0)
     update_controls(tray, "en", d, false)
-    if d.next != 605.0 || Cocoa.is_enabled(update) || !Cocoa.is_enabled(refresh) { return false }
-    let current = string(Cocoa.button_title(update))
-    checked(mut d, 1, 10.0)
-    update_controls(tray, "en", d, false)
-    if current == string(Cocoa.button_title(update)) || Cocoa.is_enabled(update) || !Cocoa.is_enabled(refresh) || d.next != 70.0 { return false }
+    if !Cocoa.is_enabled(tray.update) || string(Cocoa.button_title(tray.update)) != "Check for Updates…" { return false }
     checked(mut d, 10, 11.0)
-    checked(mut d, 1, 12.0)
+    checked(mut d, 12, 12.0)
     update_controls(tray, "en", d, false)
-    if !Cocoa.is_enabled(update) || !Cocoa.is_enabled(refresh) { return false }
+    if !Cocoa.is_enabled(tray.update) || string(Cocoa.button_title(tray.update)) != "Update…" { return false }
     update_controls(tray, "en", d, true)
-    if Cocoa.is_enabled(update) { return false }
-    for lang in ["en", "ru", "uk"] {
-        for code in 11u8..22u8 {
-            if update_error(lang, code) == update_error(lang, 1) { return false }
-        }
-    }
-    true
-}
-
-fn update_error(lang: str, code: u8) -> str {
-    match code {
-        11 => tr(lang, "AI KaRiLaA is already up to date.", "Установлена последняя версия AI KaRiLaA.", "Установлено останню версію AI KaRiLaA."),
-        12 => tr(lang, "Couldn’t check GitHub for an update. Check your connection and try again.",
-            "Не удалось проверить обновления на GitHub. Проверьте подключение и повторите попытку.",
-            "Не вдалося перевірити оновлення на GitHub. Перевірте з’єднання та спробуйте ще раз."),
-        13 => tr(lang, "Couldn’t download the update from GitHub. Check your connection and try again.",
-            "Не удалось загрузить обновление с GitHub. Проверьте подключение и повторите попытку.",
-            "Не вдалося завантажити оновлення з GitHub. Перевірте з’єднання та спробуйте ще раз."),
-        14 => tr(lang, "The download didn’t match the published size or checksum. Try downloading it again.",
-            "Размер или контрольная сумма файла не совпадают с опубликованными. Загрузите обновление ещё раз.",
-            "Розмір або контрольна сума файлу не збігаються з опублікованими. Завантажте оновлення ще раз."),
-        15 => tr(lang, "Quit AI KaRiLaA, drag the app into Applications, then reopen it from there to update.",
-            "Закройте AI KaRiLaA, перетащите приложение в папку «Программы» и запустите оттуда для обновления.",
-            "Закрийте AI KaRiLaA, перетягніть програму в папку «Програми» та запустіть звідти для оновлення."),
-        16 => tr(lang, "macOS couldn’t verify the app signature or notarization. The update was stopped.",
-            "macOS не удалось проверить подпись или нотариальное заверение приложения. Обновление остановлено.",
-            "macOS не вдалося перевірити підпис або нотаріальне засвідчення програми. Оновлення зупинено."),
-        17 => tr(lang, "Couldn’t open the downloaded disk image. Try downloading the update again.",
-            "Не удалось открыть загруженный образ диска. Загрузите обновление ещё раз.",
-            "Не вдалося відкрити завантажений образ диска. Завантажте оновлення ще раз."),
-        18 => tr(lang, "Can’t write to the app folder. Move AI KaRiLaA to ~/Applications and open it from there.",
-            "Нет прав на запись в папку приложения. Переместите AI KaRiLaA в ~/Applications и запустите оттуда.",
-            "Немає прав на запис у папку програми. Перемістіть AI KaRiLaA в ~/Applications і запустіть звідти."),
-        19 => tr(lang, "Couldn’t copy the update. Check free disk space and folder permissions.",
-            "Не удалось скопировать обновление. Проверьте свободное место на диске и права доступа к папке.",
-            "Не вдалося скопіювати оновлення. Перевірте вільне місце на диску та права доступу до папки."),
-        20 => tr(lang, "Couldn’t replace the app. Quit AI KaRiLaA and install the signed download manually.",
-            "Не удалось заменить приложение. Закройте AI KaRiLaA и установите подписанное обновление вручную.",
-            "Не вдалося замінити програму. Закрийте AI KaRiLaA та встановіть підписане оновлення вручну."),
-        21 => tr(lang, "The downloaded app or version doesn’t match the release. Check for updates again.",
-            "Приложение или его версия не совпадает с опубликованным выпуском. Проверьте обновления ещё раз.",
-            "Програма або її версія не відповідає опублікованому випуску. Перевірте оновлення ще раз."),
-        _ => tr(lang, "Couldn’t run the updater. Reopen AI KaRiLaA and try again.",
-            "Не удалось запустить обновление. Перезапустите AI KaRiLaA и повторите попытку.",
-            "Не вдалося запустити оновлення. Перезапустіть AI KaRiLaA та спробуйте ще раз."),
-    }
+    !Cocoa.is_enabled(tray.update)
 }
 
 test "tray retries failed checks without erasing a known release" {
@@ -146,16 +71,4 @@ test "tray retries failed checks without erasing a known release" {
     assert d.failed && d.available && d.next == 130.0
     checked(mut d, 0, 131.0)
     assert !d.failed && !d.available && d.next == 731.0
-}
-
-test "Mac update errors have a separate explanation in every language" {
-    for lang in ["en", "ru", "uk"] {
-        for code in 11u8..22u8 {
-            let message = update_error(lang, code)
-            assert !message.is_empty() && message != update_error(lang, 1)
-            for previous in 11u8..code {
-                assert message != update_error(lang, previous)
-            }
-        }
-    }
 }

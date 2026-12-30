@@ -26,7 +26,7 @@ fn set_login(exe: str, enabled: bool) -> bool needs { Win } {
 @derive(Copy, Eq)
 enum TrayExit { Stop, Failed, Setup }
 
-fn run(mut d: Desktop) -> TrayExit
+fn run(mut d: Desktop, mut monitor: std.sys.IoChild) -> TrayExit
     needs { ui.WindowHost, Win, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let w = d.owner
     let base = d.base.clone()
@@ -43,12 +43,8 @@ fn run(mut d: Desktop) -> TrayExit
     }
     if Win.notify(0, activity.idle) == 0 { return .Failed }
     defer { let _ = Win.notify(2, activity.idle) }
-    let options = std.sys.SpawnOptions.piped()
-    options.stderr = .Null
-    let monitor = try { std.sys.spawn_io(core(base, "updates"), options)? } catch { _ => return .Failed }
     let code = run_tray(mut d, mut monitor, mut activity)
     close_panel(mut d)
-    monitor.abort()
     code
 }
 
@@ -119,11 +115,17 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
     let w = d.owner
     loop {
         refresh(mut activity, mut worker)
-        let available = read_flag(mut monitor, d.model.available)
-        if d.model.busy != activity.active || d.model.available != available {
+        if d.window.is_none() { finish_scan(mut d) }
+        check_release(mut d, mut monitor)
+        if d.model.busy != activity.active {
             d.model.busy = activity.active
-            d.model.available = available
             redraw(mut d)
+        }
+        if d.window.is_none() && panel.take_offer(mut d.launch, activity.active) {
+            d.model.offer = true
+            let win = panel.open(mut d.model)
+            if win.valid() { d.window = .Some(move win) }
+            else { win.close(); d.model.offer = false }
         }
         // Keep confirmed actions separate from raw Win32 message values.
         let local = if d.window.is_some() { step_panel(mut d) } else { panel.Action.None }
@@ -140,12 +142,16 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
             _ => 0
         }
         let lang = d.model.lang.clone()
-        let action = if event == 9 { menu(w, d.model.login, d.model.full, lang, activity.active, d.model.available) } else { event }
+        let action = if event == 9 { menu(w, d.model.login, d.model.full, lang, activity.active, d.model.available, d.model.checking) } else { event }
         if action == 3 { return .Stop }
+        if (action == 7 || action == 2) && d.model.offer { close_panel(mut d) }
         if action == 7 && d.window.is_none() { let _ = open_panel(mut d, false) }
+        if action == 5 && !d.model.available { scan(mut d) }
         if action == 5 && d.model.available {
+            let approved = local == .Update && d.model.offer
+            d.launch = .Done
             close_panel(mut d)
-            if update(w, d.base, d.state, lang, mut worker, mut activity, false) { return .Stop }
+            if update(w, d.base, d.state, lang, mut worker, mut activity, approved) { return .Stop }
         }
         if action == 1 && set_login(d.exe, !d.model.login) {
             d.model.login = !d.model.login
@@ -173,6 +179,7 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
         if status is .Some(exit) {
             let task = match exit { .Code { code } => worker_exit(code), _ => Task.Stop }
             if task == .Update {
+                d.launch = .Done
                 close_panel(mut d)
                 if update(w, d.base, d.state, lang, mut worker, mut activity, true) { return .Stop }
                 return .Restart
@@ -200,15 +207,19 @@ pub fn main() -> u8 {
         let model = read_prefs(state, lang)
         let desktop = Desktop { owner: window, exe, base, state, model }
         defer dispose(move desktop)
+        let options = std.sys.SpawnOptions.piped()
+        options.stderr = .Null
+        let monitor = try { std.sys.spawn_io(core(desktop.base, "updates"), options)? } catch { _ => return 1 }
+        defer monitor.abort()
         loop {
             // The tray and its worker are absent until setup succeeds.
             // A revoke or a failed Codex check goes through this same gate.
             let paired = invoke(core(desktop.base, "status"))
             if !paired || !invoke(core(desktop.base, "check")) {
                 desktop.model.busy = false
-                if !setup(mut desktop, paired) { return 0 }
+                if !setup(mut desktop, paired, mut monitor) { return 0 }
             }
-            match run(mut desktop) {
+            match run(mut desktop, mut monitor) {
                 .Stop => return 0
                 .Failed => return 1
                 .Setup => continue

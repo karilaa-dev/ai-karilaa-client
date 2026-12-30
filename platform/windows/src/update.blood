@@ -2,13 +2,19 @@ namespace tray
 
 // The core sends one ASCII byte per transition. A delayed UI tick may receive
 // more than one transition, so keep the most recent state.
-fn read_flag(mut child: std.sys.IoChild, current: bool) -> bool {
+fn read_flag(mut child: std.sys.IoChild) -> Option<bool> {
     let bytes = std.bytes.Bytes.new()
-    let n = try { child.read_stdout_within(mut bytes, 0)? } catch {
-        std.sys.IoError { kind, path: _ } => return current && kind is .TimedOut,
-    }
-    if n == 0 { return false }
-    bytes.byte(n - 1) == 49
+    let n = try { child.read_stdout_within(mut bytes, 0)? } catch { _ => return .None }
+    if n == 0 { return .None }
+    .Some(bytes.byte(n - 1) == 49)
+}
+
+fn check_release(mut d: Desktop, mut monitor: std.sys.IoChild) {
+    let .Some(available) = read_flag(mut monitor) else { return }
+    panel.launch_result(mut d.launch, available)
+    if d.model.available == available { return }
+    d.model.available = available
+    redraw(mut d)
 }
 
 struct Activity {
@@ -18,19 +24,26 @@ struct Activity {
 }
 
 fn refresh(mut activity: Activity, mut worker: std.sys.IoChild) needs { Win } {
-    let active = read_flag(mut worker, activity.active)
+    let .Some(active) = read_flag(mut worker) else { return }
     if active == activity.active { return }
     activity.active = active
     if active { let _ = Win.notify(1, activity.busy) }
     else { let _ = Win.notify(1, activity.idle) }
 }
 
-fn failed_update(w: u64, lang: str) -> bool needs { Win } {
+fn failed_update(w: u64, lang: str, confirmed: bool) -> bool needs { Win } {
+    if confirmed { return false }
     let _ = Win.alert(w, wide(tr(lang,
         "Could not verify or start the update. Your current version is still running. Try again later.",
         "Не удалось проверить или запустить обновление. Текущая версия продолжает работать. Повторите попытку позже.",
         "Не вдалося перевірити або запустити оновлення. Поточна версія продовжує працювати. Спробуйте пізніше.")), wide("AI KaRiLaA"), 48)
     false
+}
+
+fn launch_installer(w: u64, state: str, lang: str) -> bool needs { Win } {
+    // Only the core can stage this file. Always use local, fixed arguments.
+    Win.launch(w, wide("open"), wide(at(state, "client-update.exe")),
+        wide("/UPDATE=1 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=$lang"), wide(state), 1) > 32
 }
 
 fn update(w: u64, base: str, state: str, lang: str, mut worker: std.sys.IoChild, mut activity: Activity, confirmed: bool) -> bool
@@ -45,7 +58,7 @@ fn update(w: u64, base: str, state: str, lang: str, mut worker: std.sys.IoChild,
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
     options.stdout = .Null
-    let download = try { std.sys.spawn_io(core(base, "update"), options)? } catch { _ => return failed_update(w, lang) }
+    let download = try { std.sys.spawn_io(core(base, "update"), options)? } catch { _ => return failed_update(w, lang, confirmed) }
     loop {
         let event = poll()
         let action = if event == 9 { downloading_menu(w, lang) } else { event }
@@ -60,19 +73,13 @@ fn update(w: u64, base: str, state: str, lang: str, mut worker: std.sys.IoChild,
                 "Комп’ютер зайнятий. Повторіть оновлення після завершення роботи.")), wide("AI KaRiLaA"), 64)
             return false
         }
-        let status = try { download.try_wait()? } catch { _ => { download.abort(); return failed_update(w, lang) } }
+        let status = try { download.try_wait()? } catch { _ => { download.abort(); return failed_update(w, lang, confirmed) } }
         if status is .Some(exit) {
             download.abort()
-            let success = match exit {
-                .Code { code } => code == 0,
-                _ => false,
-            }
-            if !success { return failed_update(w, lang) }
-            // Only the core can stage the verified installer. ShellExecute puts
-            // it outside the lifetime of the tray's managed worker processes.
-            let result = Win.launch(w, wide("open"), wide(at(state, "client-update.exe")),
-                wide("/UPDATE=1 /SILENT /NORESTART /LANG=$lang"), wide(state), 1)
-            if result <= 32 { return failed_update(w, lang) }
+            let status_code = match exit { .Code { code } => code, _ => 1 }
+            if status_code == 11 { return false }
+            if status_code != 0 { return failed_update(w, lang, confirmed) }
+            if !launch_installer(w, state, lang) { return failed_update(w, lang, confirmed) }
             return true
         }
         std.time.sleep(std.time.millis(40))

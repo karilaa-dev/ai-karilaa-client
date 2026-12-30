@@ -1,6 +1,6 @@
 # AI KaRiLaA desktop client
 
-**Beta for testing on disposable computers.** While the client runs, the connected website can read your files and run commands as you. The website owner may have that access too. Use a site you trust and keep sensitive data off the test computer. The [Blood TLS library](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/tls/README.md) is pre-alpha and unaudited. Its maintainers advise against production use.
+**Beta for testing on disposable computers.** While the client runs, the connected website can read your files and run commands as you. The website owner may have that access too. Use a site you trust and keep sensitive data off the test computer. The client uses AWS-LC for TLS and cryptography. The [Blood bindings](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) are still pre-alpha and unaudited.
 
 The server runs the model and keeps the conversation, file references and command output. The client opens an outbound connection and starts the installed Codex execution service. Browser uploads and previews travel through the server as encrypted chunks. Files stay on the computer. Open a preview with the client running and the file in its original location. Content printed by commands can still reach the model and the server. The website supplies the browser code and distributes public keys, so use a site you trust.
 
@@ -28,6 +28,10 @@ This protects an established connection against traffic changes at a relay. A re
 **Full access is an app-wide permission.** It is off by default. Your choice carries over when you disconnect or change websites. On Windows or Mac, open **Settings → General → Allow Full access mode** from the tray or menu bar. Wait for active chats to finish, read the warning in the same window and choose **Enable** after five seconds. On Linux, run `ai-karilaa access` and confirm the warning.
 
 To use Full access in a new chat, click **Auto** beside the attachment button and choose **Full access**. The website asks for confirmation for each new Full access chat. For a Windows or Mac computer, the website waits five seconds the first time you confirm in this browser. Linux has no countdown.
+
+In paired chats you can answer interactive questions while the assistant works. If the assistant opens an image, site admins can see a small preview made from the bytes sent to the model. This preview can remain in the transcript after the computer disconnects.
+
+When connecting to `https://aitg.karilaa.dev`, the worker combines the system resolver’s IPv4 results with Google DNS-over-HTTPS queries using fixed public US and Russian subnet hints. It times HTTPS requests to the returned addresses and tries the fastest reachable address first. If a connection fails, it cycles through alternatives and normal DNS. Regional DNS answers can overlap and may omit some addresses. The original hostname is always used for TLS and these extra lookups never run for custom sites.
 
 At startup the client checks the installed CLI. It checks the previously selected executable, PATH and common installation locations. To specify another executable, set `AI_KARILAA_CODEX` to an absolute path in the launching environment. Windows requires a native executable. The worker honors an explicit `CODEX_HOME`. Keep Codex up to date. The execution protocol can change between versions.
 
@@ -109,7 +113,13 @@ With a website that supports upload recovery, the client stages browser attachme
 
 **Upgrading a Mac from v0.0.6 or earlier** requires one manual install. Quit AI KaRiLaA from the menu bar, open the [latest signed disk image](https://github.com/karilaa-dev/ai-karilaa-client/releases/latest/download/ai-karilaa-macos-arm64.dmg), and drag AI KaRiLaA to Applications. Choose **Replace** and reopen it from Applications. Pairing and preferences are stored outside the app and stay in place.
 
-Windows and Mac check for a stable release at startup and every ten minutes. After a failed check they retry in one minute. On Mac, choose **Check for Updates…** from the menu bar to refresh immediately. Installation stays disabled while current or busy. The updater verifies the download digest and signing identity before replacing a signed installation. On a Mac the Applications folder must be writable.
+On Windows and Mac, the startup check offers **Update and restart** or **Later** when a newer stable release is available. If work is already running, the prompt waits until the computer is idle. Choosing **Later** dismisses it for this launch. The tray keeps checking every ten minutes and retries failed checks after one minute. Choose **Check for Updates…** in the tray or menu bar to refresh immediately. The same item changes to **Update…** when a release is available. Installation stays disabled while the worker is busy.
+
+For **AI KaRiLaA** updates requested from the paired website, confirm once on the website. The idle client installs the update and restarts without asking again on the computer. Local updates still ask for confirmation. If verification fails, the client keeps the installed version and reconnects.
+
+On Windows, [WinSparkle](https://winsparkle.org/) downloads the installer and verifies its Ed25519 signature. The client also checks the release checksum, version and Authenticode publisher. Setup runs under the current Windows account. You may see download progress.
+
+On Mac, [Sparkle](https://sparkle-project.org/) checks the signed feed from the latest stable GitHub release, verifies the disk image and handles installation and relaunch. Website updates require write access to the folder containing the app. If the folder requires administrator approval, update locally.
 
 On Linux, use `ai-karilaa update` for the client or `ai-karilaa codex update` for the CLI. Updating keeps the existing pairing and Full access setting.
 
@@ -121,7 +131,7 @@ Test downloads are kept for 14 days. Windows test installers are unsigned. Mac t
 
 ## Build and test
 
-The runtime is written in [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). Blood libraries provide HTTP, WebSockets, TLS, JSON, process and file handling. Windows and macOS share the Blood UI setup and settings panel in `platform/panel`. The tray and menu bar use native bindings. CI uses Bun to fetch a pinned official Codex CLI for tests only. The release packages use the existing local Codex installation.
+The runtime is written in [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The worker provides `crypto.awslc` and `tls.awslc` at its entry point. Its C adapter links the same pinned AWS-LC archive for X25519, HKDF and streaming SHA-256. Windows and macOS share the Blood UI setup and settings panel in `platform/panel`. The tray and menu bar use native bindings. CI uses Bun to fetch a pinned official Codex CLI for tests only. The release packages use the existing local Codex installation.
 
 Install the pinned Blood toolchain and a compatible Clang compiler. In the repository root, run these checks.
 
@@ -144,5 +154,7 @@ The desktop CI workflow builds on all four platforms. Windows checks installatio
 ## Releases
 
 Release automation lives in this repository. A push to main runs tests. Only a manual **Release desktop clients** run from main can sign and publish. Supply the exact version from `VERSION`. The workflow verifies the commit and unused version, reruns CI, signs and timestamps the Windows binaries and installer, signs and notarizes the Mac app and disk image, and packages Linux for both architectures. The Windows and Apple jobs have separate protected environments.
+
+Both platforms use this app’s dedicated Ed25519 key. Keep `SPARKLE_PRIVATE_KEY` in the protected `macos-signing` environment stable and backed up. The Mac job receives the final Authenticode-signed installer and verifies that the derived public key matches `src/sparkle-key.h`. It signs and verifies both installers and their separate feeds, `appcast.xml` for Mac and `appcast-windows.xml` for Windows. Test signing uses disposable keys. The Windows worker also requires a matching Authenticode signature, so unsigned builds cannot install production updates.
 
 The workflow downloads the draft assets and checks them against `SHA256SUMS` before publishing a stable release here. The website looks for these published assets. No bot branch or deployment tag changes.

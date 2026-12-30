@@ -261,6 +261,14 @@ try {
     foreach ($binary in @($exe, "$install\core\ka-client.exe", "$install\logo.ico", "$install\logo-busy.ico")) {
         if (!(Test-Path -LiteralPath $binary)) { throw "Missing installed binary $binary" }
     }
+    $version = (Get-Content "$install\core\VERSION" -Raw).Trim()
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($installerPath)
+    $actual = ($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart) -join '.'
+    if ($actual -ne "$version.0") {
+        throw "Setup version $actual does not match release $version.0"
+    }
+    $probe = Start-Process -FilePath "$install\core\ka-client.exe" -PassThru -Environment $isolated -ArgumentList 'verify-updater'
+    if (!$probe.WaitForExit(10000) -or $probe.ExitCode) { throw 'WinSparkle DLL or verification key failed to load.' }
     if (Get-ChildItem "$install\core" -Filter 'codex*') { throw 'Unexpected bundled Codex runtime' }
     Add-Type -AssemblyName System.Drawing.Common
     $icons = foreach ($path in @("$install\logo.ico", "$install\logo-busy.ico")) {

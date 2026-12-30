@@ -105,7 +105,7 @@ fn icon_bytes(window: u64, icon: u64, tooltip: str) -> std.bytes.Bytes {
     data
 }
 
-fn menu(w: u64, login: bool, full: bool, lang: str, active: bool, available: bool) -> u64 needs { Win } {
+fn menu(w: u64, login: bool, full: bool, lang: str, active: bool, available: bool, checking: bool) -> u64 needs { Win } {
     let m = Win.menu()
     defer { let _ = Win.free_menu(m) }
     let _ = Win.append(m, 0, 7, wide(tr(lang, "Settings…", "Настройки…", "Параметри…")))
@@ -113,8 +113,10 @@ fn menu(w: u64, login: bool, full: bool, lang: str, active: bool, available: boo
     let _ = Win.append(m, if login { 8 } else { 0 }, 1, wide(tr(lang, "Auto start", "Автозапуск", "Автозапуск")))
     let _ = Win.append(m, if full { 8 } else if active { 1 } else { 0 }, 2, wide(tr(lang, "Enable full access mode", "Включить полный доступ", "Увімкнути повний доступ")))
     let label = if active && available { tr(lang, "Update when idle", "Обновление после завершения работы", "Оновлення після завершення роботи") }
-        else { tr(lang, "Update", "Обновить", "Оновити") }
-    let _ = Win.append(m, if available && !active { 0 } else { 1 }, 5, wide(label))
+        else if available { tr(lang, "Update", "Обновить", "Оновити") }
+        else if checking { tr(lang, "Checking for updates…", "Проверяем обновления…", "Перевіряємо оновлення…") }
+        else { tr(lang, "Check for Updates…", "Проверить обновления…", "Перевірити оновлення…") }
+    let _ = Win.append(m, if (available && active) || (!available && checking) { 1 } else { 0 }, 5, wide(label))
     let _ = Win.append(m, 0x800, 0, wide(""))
     let _ = Win.append(m, 0, 3, wide(tr(lang, "Close", "Закрыть", "Закрити")))
     popup(w, m)

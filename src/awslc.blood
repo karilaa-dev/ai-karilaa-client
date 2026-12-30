@@ -1,0 +1,53 @@
+namespace karilaa
+
+// Only pass fixed-size buffers to pointer-only arguments.
+extern service Aws {
+    fn public_key(@ptr secret: [u8], @ptr mut out: [u8]) = "ka_public"
+    fn shared(@ptr secret: [u8], @ptr peer: [u8], @ptr mut out: [u8]) -> i32 = "ka_shared"
+    fn derive(@ptr secret: [u8], salt: [u8], info: [u8], mut out: [u8]) -> i32 = "ka_derive"
+    fn init(@ptr mut state: [u8]) = "ka_sha_init"
+    fn update(@ptr mut state: [u8], data: [u8]) = "ka_sha_update"
+    fn finish(@ptr mut state: [u8], @ptr mut out: [u8]) = "ka_sha_finish"
+}
+
+fn public_key(secret: [u8; 32]) -> [u8; 32] needs { Aws } {
+    let out: [u8; 32] = [0; 32]
+    Aws.public_key(secret, mut out)
+    out
+}
+
+fn shared_key(secret: [u8; 32], peer: [u8; 32]) -> [u8; 32] needs { Aws } fails { crypto.Error } {
+    let out: [u8; 32] = [0; 32]
+    if Aws.shared(secret, peer, mut out) != 1 { fail crypto.Error.InvalidParams }
+    out
+}
+
+struct Sha256 { state: [u8; 128] }
+fn Sha256.new() -> Sha256 needs { Aws } {
+    let digest = Sha256 { state: [0; 128] }
+    Aws.init(mut digest.state)
+    digest
+}
+fn Sha256.update(mut digest: Sha256, data: [u8]) needs { Aws } {
+    Aws.update(mut digest.state, data)
+}
+fn Sha256.finish(mut digest: Sha256) -> [u8; 32] needs { Aws } {
+    let out: [u8; 32] = [0; 32]
+    Aws.finish(mut digest.state, mut out)
+    out
+}
+fn sha256(data: [u8]) -> [u8; 32] needs { Aws } {
+    let digest = Sha256.new()
+    digest.update(data)
+    digest.finish()
+}
+
+fn seal(key: [u8; 32], nonce: [u8], aad: [u8], plain: [u8], mut bytes: Vec<u8>)
+    needs { crypto.Crypto } fails { crypto.Error } {
+    crypto.Crypto.aes_gcm_seal_into(key, crypto.aes_gcm.Nonce.from_bytes(nonce)?.to_bytes(), aad, plain, mut bytes)?
+}
+
+fn unseal(key: [u8; 32], nonce: [u8], aad: [u8], sealed: [u8], mut bytes: Vec<u8>)
+    needs { crypto.Crypto } fails { crypto.Error } {
+    crypto.Crypto.aes_gcm_open_into(key, crypto.aes_gcm.Nonce.from_bytes(nonce)?.to_bytes(), aad, sealed, mut bytes)?
+}

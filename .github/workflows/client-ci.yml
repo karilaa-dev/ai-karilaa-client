@@ -65,6 +65,7 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'windows-client'
           ./scripts/package-windows.ps1 -StageOnly $stage
           ./scripts/package-windows.ps1 -PackOnly $stage
+          bun --no-env-file scripts/test-winsparkle.mjs "$stage\app\core\WinSparkle.dll"
       - name: Verify installation, setup and uninstall
         if: runner.os == 'Windows'
         run: ./scripts/test-windows.ps1 -Installer "dist/${{ matrix.package }}" -TestCodexInstall
@@ -82,7 +83,16 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           ./scripts/package-macos.sh
-          hdiutil verify "dist/${{ matrix.package }}"
+          # DiskImages can briefly hold the DMG open after creation.
+          for attempt in 1 2 3; do
+            if output=$(LC_ALL=C hdiutil verify "dist/${{ matrix.package }}" 2>&1); then
+              echo "$output"
+              break
+            fi
+            echo "$output" >&2
+            [[ "$output" == *"Resource temporarily unavailable"* && $attempt -lt 3 ]] || exit 1
+            sleep "$attempt"
+          done
       - name: Build Linux installer and verify user service
         if: runner.os == 'Linux'
         run: |

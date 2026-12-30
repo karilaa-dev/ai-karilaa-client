@@ -74,6 +74,19 @@ function Write-ClientIcon([string]$Path, [switch]$Busy) {
     }
 }
 
+function Install-WinSparkle {
+    $zip = Join-Path $work "WinSparkle.zip"
+    Invoke-WebRequest -Uri "https://github.com/vslavik/winsparkle/releases/download/v0.9.4/WinSparkle-0.9.4.zip" -OutFile $zip -MaximumRetryCount 3
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976') {
+        throw 'WinSparkle archive checksum mismatch'
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $work
+    $sdk = Join-Path $work "WinSparkle-0.9.4"
+    Copy-Item "$sdk\x64\Release\WinSparkle.dll" $core
+    Copy-Item "$sdk\COPYING" "$core\WinSparkle-LICENSE"
+    Copy-Item "$sdk\COPYING.expat" "$core\Expat-LICENSE"
+}
+
 function New-ClientStage {
     if ((Test-Path -LiteralPath $files) -and (Get-ChildItem -LiteralPath $files -Force)) {
         throw "The staging app directory must be empty"
@@ -82,6 +95,7 @@ function New-ClientStage {
     & "$PSScriptRoot\build-core.ps1" $core
     if (!(Test-Path "$core\ka-client.exe")) { throw "Missing client core" }
 
+    Install-WinSparkle
     Add-Type -AssemblyName System.Drawing.Common
     Write-ClientIcon -Path $icon
     Copy-Item $icon "$files\logo.ico"
@@ -101,7 +115,7 @@ function New-ClientStage {
 
 try {
     if ($phase -ne 'Pack') { New-ClientStage }
-    foreach ($file in @($icon, "$files\AI KaRiLaA.exe", "$core\ka-client.exe", "$files\logo.ico", "$files\logo-busy.ico")) {
+    foreach ($file in @($icon, "$files\AI KaRiLaA.exe", "$core\ka-client.exe", "$core\WinSparkle.dll", "$files\logo.ico", "$files\logo-busy.ico")) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing staging file $file" }
     }
     if ($phase -ne 'Stage') {

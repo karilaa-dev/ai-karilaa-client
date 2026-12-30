@@ -9,6 +9,7 @@ pub struct Window {
 }
 
 fn window_title(s: State) -> str {
+    if s.offer { return "AI KaRiLaA" }
     if !s.pairing { return tr(s.lang, "AI KaRiLaA Settings", "Настройки AI KaRiLaA", "Параметри AI KaRiLaA") }
     if s.prerequisite == .Off { return tr(s.lang, "Connect AI KaRiLaA", "Подключить AI KaRiLaA", "Підключити AI KaRiLaA") }
     if s.prerequisite == .Ready { return tr(s.lang, "Ready · AI KaRiLaA", "Готово · AI KaRiLaA", "Готово · AI KaRiLaA") }
@@ -28,11 +29,15 @@ pub fn open(mut s: State) -> Window needs { ui.WindowHost } {
     s.current_site = s.site.clone()
     s.current_folder = s.folder.clone()
     let title = window_title(s)
-    let host = ui.Window.open(844.0, 576.0, title, theme(s), .Standard { min_w_pt: 792.0, min_h_pt: 480.0 })
+    let width = if s.offer { 480.0 } else { 844.0 }
+    let height = if s.offer { 220.0 } else { 576.0 }
+    let host = ui.Window.open(width, height, title, theme(s), .Standard {
+        min_w_pt: if s.offer { width } else { 792.0 }, min_h_pt: if s.offer { height } else { 480.0 },
+    })
     let _ = host.set_dock_icon_visible(false)
     Window {
         host: move host,
-        scene: ui.Scene.open<Msg>(128, 844.0, 576.0),
+        scene: ui.Scene.open<Msg>(128, width, height),
         events: std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }),
         dark: s.dark,
         title,

@@ -18,16 +18,12 @@ fn decode_key(value: str) -> Option<[u8; 32]> {
     } catch { _ => .None }
 }
 
-fn channel(shared: [u8; 32], context: str) -> Option<Channel> {
-    let prk = std.crypto.hkdf_sha256_extract(context, shared)
-    defer std.mem.volatile_zero(mut prk)
+fn channel(shared: [u8; 32], context: str) -> Option<Channel> needs { Aws } {
     let send: [u8; 32] = [0; 32]
     let recv: [u8; 32] = [0; 32]
-    try {
-        std.crypto.hkdf_sha256_expand_into(prk, "ai-karilaa/v2/client", mut send)?
-        std.crypto.hkdf_sha256_expand_into(prk, "ai-karilaa/v2/server", mut recv)?
-        .Some(Channel { outbound: Traffic { key: send }, inbound: Traffic { key: recv } })
-    } catch { _ => .None }
+    if Aws.derive(shared, context, "ai-karilaa/v2/client", mut send) != 1
+        || Aws.derive(shared, context, "ai-karilaa/v2/server", mut recv) != 1 { return .None }
+    .Some(Channel { outbound: Traffic { key: send }, inbound: Traffic { key: recv } })
 }
 
 fn nonce(mut traffic: Traffic) -> str {
@@ -39,30 +35,30 @@ fn nonce(mut traffic: Traffic) -> str {
     "$prefix$value"
 }
 
-fn seal_frame(mut traffic: Traffic, data: str) -> Option<str> {
+fn seal_frame(mut traffic: Traffic, data: str) -> Option<str> needs { crypto.Crypto } {
     if traffic.counter >= 4294967296 || data.len() > 16777216 { return .None }
     let iv = nonce(mut traffic)
     try {
-        let sealed = std.bytes.Bytes.new()
-        std.crypto.aes_gcm_seal(traffic.key, iv, "ai-karilaa/v2", data, mut sealed)?
+        let sealed = Vec.new<u8>()
+        seal(traffic.key, iv, "ai-karilaa/v2", data, mut sealed)?
         .Some(std.enc.base64_str(sealed, .Standard))
     } catch { _ => .None }
 }
 
-fn open_frame(mut traffic: Traffic, frame: str) -> Option<str> {
+fn open_frame(mut traffic: Traffic, frame: str) -> Option<str> needs { crypto.Crypto } {
     if traffic.counter >= 4294967296 || frame.len() > 22369644 { return .None }
     let iv = nonce(mut traffic)
     try {
         let bytes = std.enc.base64_decode_vec(frame, .Standard)?
         if bytes.len() < 16 || bytes.len() > 16777232 { return .None }
-        let plain = std.bytes.Bytes.new()
-        std.crypto.aes_gcm_open(traffic.key, iv, "ai-karilaa/v2", bytes.view_of(), mut plain)?
-        .Some(plain.to_str()?)
+        let plain = Vec.new<u8>()
+        unseal(traffic.key, iv, "ai-karilaa/v2", bytes.view_of(), mut plain)?
+        .Some(std.bytes.Bytes.from_vec(move plain).to_str()?)
     } catch { _ => .None }
 }
 
 fn send_frame(mut conn: http.WsConn, mut link: Channel, data: str) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { crypto.Crypto, tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let .Some(sealed) = seal_frame(mut link.outbound, data) else { return false }
     try {
         conn.send_text(sealed, http.read_deadline(std.sys.Clock.now(), 15000))?
@@ -71,7 +67,7 @@ fn send_frame(mut conn: http.WsConn, mut link: Channel, data: str) -> bool
 }
 
 fn handshake(cfg: Config, challenge: str, mut conn: http.WsConn, until: u64) -> Option<Channel>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { Aws, tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     try {
         let event = conn.next_event(until)?
         let .Some(ev) = move event else { return .None }

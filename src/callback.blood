@@ -34,23 +34,23 @@ fn open_website(site: str, secret: [u8; 32]) -> bool needs { std.sys.Env, std.sy
     try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
 }
 
-fn callback_code(secret: [u8; 32], payload: str) -> str {
+fn callback_code(secret: [u8; 32], payload: str) -> str needs { crypto.Crypto } {
     if payload.len() != 144 { return "" }
     try {
         let bytes = std.enc.base64_decode_vec(payload, .Standard)?
         if bytes.len() != 108 { return "" }
         let sealed = bytes.view_of()
-        let plain = std.bytes.Bytes.new()
-        std.crypto.aes_gcm_open(secret, sealed[0..12], "ai-karilaa/pair-callback/v1", sealed[12..sealed.len], mut plain)?
-        plain.to_str()?
+        let plain = Vec.new<u8>()
+        unseal(secret, sealed[0..12], "ai-karilaa/pair-callback/v1", sealed[12..sealed.len], mut plain)?
+        std.bytes.Bytes.from_vec(move plain).to_str()?
     } catch { _ => "" }
 }
 
 fn poll_browser(site: str, mut code: str) -> u8
-    needs { std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, http.Client } {
+    needs { Aws, crypto.Crypto, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, http.Client } {
     let .Some(secret) = random_secret() else { return 1 }
     defer std.mem.volatile_zero(mut secret)
-    let id = std.enc.hex_str(std.crypto.sha256(secret))
+    let id = std.enc.hex_str(sha256(secret))
     let timer = std.time.Timer.start()
     let start = true
     let retries: u8 = 0
@@ -89,10 +89,12 @@ fn poll_browser(site: str, mut code: str) -> u8
 }
 
 test "authenticated browser callback matches Web Crypto wire format" {
-    let key: [u8; 32] = [7; 32]
-    let other: [u8; 32] = [6; 32]
-    let response = "BQUFBQUFBQUFBQUFqcOpaZDcPnKhNhwxxCzI9RYHSUKynwPGZLHZB71j45eRwBNU8T7WW+BBMZhf50gi1GM8fYFls5wOVM5HchHwn2lOQbz0UMzY9Imp7vPPU+K5bbLGbAqbcJ31pim0iPbR"
-    assert callback_code(key, response) == "K2.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk="
-    assert callback_code(other, response).is_empty()
-    assert callback_code(key, "invalid").is_empty()
+    provide { crypto.awslc.Sys, crypto.awslc.Live } {
+        let key: [u8; 32] = [7; 32]
+        let other: [u8; 32] = [6; 32]
+        let response = "BQUFBQUFBQUFBQUFqcOpaZDcPnKhNhwxxCzI9RYHSUKynwPGZLHZB71j45eRwBNU8T7WW+BBMZhf50gi1GM8fYFls5wOVM5HchHwn2lOQbz0UMzY9Imp7vPPU+K5bbLGbAqbcJ31pim0iPbR"
+        assert callback_code(key, response) == "K2.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk="
+        assert callback_code(other, response).is_empty()
+        assert callback_code(key, "invalid").is_empty()
+    }
 }
