@@ -89,12 +89,14 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     }
     let service = Cocoa.login(Cocoa.services())
     let process = Cocoa.process(Cocoa.processes())
+    let discovery = Discovery {}
+    let _ = poll_updates(mut discovery, Cocoa.uptime(process))
     loop {
         // Stop serving the previous identity before showing setup. While
         // unpaired, no tray callback can change or reconnect the old worker.
         let paired = invoke(exe, "status")
         if !paired || !invoke(exe, "check") {
-            if !setup(app, exe, home, paired) { return 0 }
+            if !setup(app, exe, home, paired, mut discovery) { return 0 }
         }
         let bar = Cocoa.bar(Cocoa.bars())
         let item = Cocoa.item(bar, -1.0)
@@ -104,7 +106,6 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         activity(button, false, lang)
         Cocoa.set_menu(item, menu)
         let full = pref("AllowFullAccess") == "yes"
-        let discovery = Discovery {}
         let show_settings = false
         let setup_again = false
         let tray = Tray { button, login, access, update, settings, close }
@@ -133,8 +134,8 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                 if selected(update) {
                     if discovery.available && !busy && ready {
                         worker.abort()
-                        Cocoa.sparkle_install()
-                        discovery = Discovery {}
+                        Cocoa.sparkle_install(false)
+                        discovery = Discovery { launch: .Done }
                         break
                     }
                     if !discovery.checking { discovery.next = 0.0 }
@@ -147,19 +148,24 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                     worker.abort()
                     break
                 }
-                if selected(settings) || show_settings || (toggle && !busy) {
+                let open_settings = selected(settings) || show_settings || (toggle && !busy)
+                let offer = !open_settings && panel.take_offer(mut discovery.launch, busy)
+                if open_settings || offer {
                     show_settings = false
-                    let state = read_settings(exe, home, false)
+                    let state = if offer {
+                        panel.State { offer: true, lang: lang.clone(), dark: pref("Appearance") != "light", full }
+                    } else { read_settings(exe, home, false) }
                     state.busy = busy
                     state.available = discovery.available
                     state.check_failed = discovery.failed
                     if toggle { panel.request_full(mut state) }
                     let result = editor(app, exe, mut state, mut worker, tray, mut discovery)
                     busy = state.busy
+                    if result == .Settings { show_settings = true }
                     if result == .Update && ready {
                         worker.abort()
-                        Cocoa.sparkle_install()
-                        discovery = Discovery {}
+                        Cocoa.sparkle_install(offer)
+                        discovery = Discovery { launch: .Done }
                         break
                     }
                     lang = state.lang.clone()
@@ -187,8 +193,8 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                         break
                     }
                     if task == 44 {
-                        if ready { Cocoa.sparkle_install() }
-                        discovery = Discovery {}
+                        if ready { Cocoa.sparkle_install(true) }
+                        discovery = Discovery { launch: .Done }
                         break
                     }
                     if task == 45 {

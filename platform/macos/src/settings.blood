@@ -81,7 +81,7 @@ fn translate(tray: Tray, lang: str) needs { Cocoa } {
 }
 
 @derive(Copy, Eq)
-enum Outcome { Cancel, Disconnect, Restart, Quit, Update }
+enum Outcome { Cancel, Disconnect, Restart, Quit, Update, Settings }
 
 // panel.open switches back to a menu-bar app after showing its window.
 // Raise that exact window once, after the policy change or on a new menu click.
@@ -133,10 +133,10 @@ fn editor(app: Obj, exe: str, mut s: panel.State,
     focus_settings(app, window)
     let process = Cocoa.process(Cocoa.processes())
     loop {
-        discovery.next = 0.0
+        if !s.offer { discovery.next = 0.0 }
         let scanning = true
         // Keep the network lookup out of the UI thread, and cancel on close.
-        let probe = try { std.sys.spawn_io(command(exe, "settings"), std.sys.SpawnOptions.piped())? } catch { _ => return .Cancel }
+        let probe = try { std.sys.spawn_io(command(exe, if s.offer { "settings-local" } else { "settings" }), std.sys.SpawnOptions.piped())? } catch { _ => return .Cancel }
         defer probe.abort()
         probe.close_stdin()
         s.checking = true
@@ -157,9 +157,12 @@ fn editor(app: Obj, exe: str, mut s: panel.State,
                 if discovery.available && !s.busy { return .Update }
                 if !discovery.checking { discovery.next = 0.0 }
             }
-            Cocoa.enabled(item.access, s.full || !s.busy)
+            Cocoa.enabled(item.access, !s.offer && (s.full || !s.busy))
             if selected(item.close) { return .Quit }
-            if selected(item.settings) { focus_settings(app, window) }
+            if selected(item.settings) {
+                if s.offer { return .Settings }
+                focus_settings(app, window)
+            }
             if selected(item.login) {
                 toggle_login(service, s.lang)
                 s.login = Cocoa.login_status(service) == 1

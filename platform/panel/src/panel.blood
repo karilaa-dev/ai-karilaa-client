@@ -75,6 +75,7 @@ pub struct State {
     pub login: bool = false
     pub dark: bool = true
     pub available: bool = false
+    pub offer: bool = false
     pub check_failed: bool = false
     pub codex_update: bool = false
     pub client_version: str = ""
@@ -152,6 +153,14 @@ fn tick_warning(mut s: State, now: u64) -> bool {
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.action != .None { return move cmds }
+    if s.offer {
+        match msg {
+            .Cancel => s.action = .Cancel
+            .Update => if s.available && !s.busy { s.action = .Update }
+            _ => ()
+        }
+        return move cmds
+    }
     if s.warning != .None {
         match msg {
             .Cancel => close_warning(mut s)

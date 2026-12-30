@@ -212,7 +212,7 @@ fn failed_pair(mut s: panel.State, status: u8) {
 
 fn single_line(value: str) -> bool { !value.contains("\r") && !value.contains("\n") }
 
-fn setup(mut d: Desktop, paired: bool) -> bool needs { ui.WindowHost, Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+fn setup(mut d: Desktop, paired: bool, mut monitor: std.sys.IoChild) -> bool needs { ui.WindowHost, Win, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     d.model.wizard = true
     d.model.resume = paired
     d.model.prerequisite = .Checking
@@ -220,7 +220,21 @@ fn setup(mut d: Desktop, paired: bool) -> bool needs { ui.WindowHost, Win, std.s
     defer close_panel(mut d)
     if !prerequisites(mut d, false) { return false }
     loop {
+        check_release(mut d, mut monitor)
+        if panel.take_offer(mut d.launch, false) { d.model.offer = true; redraw(mut d) }
         let action = step_panel(mut d)
+        if d.model.offer {
+            if action == .None { continue }
+            d.model.offer = false
+            redraw(mut d)
+            if action == .Update {
+                let label = tr(d.model.lang, "Updating…", "Обновление…", "Оновлення…")
+                let result = dialog_task(mut d, core(d.base, "update"), "", false, label)
+                if result is .Exit(0) && launch_installer(d.owner, d.state, d.model.lang) { return false }
+                if !(result is .Cancel) && !(result is .Exit(11)) { let _ = failed_update(d.owner, d.model.lang, false) }
+            }
+            continue
+        }
         if action == .Cancel { return false }
         if action == .Disconnect && d.model.resume {
             stop_scan(mut d)

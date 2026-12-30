@@ -2,6 +2,7 @@
 AppId=AI-KaRiLaA-Client
 AppName=AI KaRiLaA
 AppVersion={#Version}
+VersionInfoVersion={#Version}.0
 AppSupportURL=https://github.com/karilaa-dev/ai-karilaa-client
 AppUpdatesURL=https://github.com/karilaa-dev/ai-karilaa-client/releases/latest
 DefaultDirName={localappdata}\Programs\AI KaRiLaA

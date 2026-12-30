@@ -4,7 +4,7 @@ Package {
     toolchain: "0.0.28"
     ffi: Ffi {
         symbols: ["ka_public", "ka_shared", "ka_derive", "ka_sha_init", "ka_sha_update", "ka_sha_finish",
-            "ReOpenFile", "CloseHandle", "NtSetInformationFile"]
+            "ka_winsparkle", "ReOpenFile", "CloseHandle", "NtSetInformationFile"]
         archives: [
             Archive {
                 target: "linux-x64"
@@ -28,7 +28,7 @@ Package {
             },
         ]
         common: Link { c_sources: ["src/awslc.c"], libs: ["anomaly_awslc_crypto"] }
-        windows: Link { libs: ["ntdll", "kernel32"] }
+        windows: Link { c_sources: ["src/winsparkle.c"], libs: ["ntdll", "kernel32"] }
     }
     deps: [
         Dep { name: "crypto", source: .Blood }

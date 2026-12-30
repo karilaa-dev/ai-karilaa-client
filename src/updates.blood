@@ -1,7 +1,7 @@
 namespace karilaa
 
 const REPO: str = "karilaa-dev/ai-karilaa-client"
-struct Update { version: str, url: str, digest: str, size: u64 }
+struct Update { version: str, digest: str, size: u64 }
 const MAX_INSTALLER: u64 = 64000000
 
 // Keep "up to date" distinct from an unavailable or incomplete release.
@@ -43,10 +43,7 @@ fn release(json: str, installed: str, asset: str) -> UpdateCheck {
             let size = item.get("size")?.as_u64() ?? 0
             let digest = field_str(item, "digest")
             if size == 0 || size > MAX_INSTALLER || !valid_digest(digest) { return UpdateCheck { failed: true } }
-            // Construct a fixed origin and filename. Never run a URL or a
-            // command supplied by a paired website or release notes.
-            let url = "https://github.com/$REPO/releases/download/$tag/$asset"
-            return UpdateCheck { candidate: .Some(Update { version, url, digest, size }) }
+            return UpdateCheck { candidate: .Some(Update { version, digest, size }) }
         }
         UpdateCheck { failed: true }
     } catch { _ => UpdateCheck { failed: true } }
@@ -114,7 +111,7 @@ fn public_release(installed: str, asset: str) -> UpdateCheck needs { std.sys.Pro
         let .Some(digest) = checksum_for(std.sys.Process.run(sums)?.stdout, asset) else { return UpdateCheck { failed: true } }
         // The manifest has no size field. Enforce the same download cap,
         // SHA-256 and platform signature checks as for a catalog result.
-        UpdateCheck { candidate: .Some(Update { version, url: "$base/$asset", digest, size: 0 }) }
+        UpdateCheck { candidate: .Some(Update { version, digest, size: 0 }) }
     } catch { _ => UpdateCheck { failed: true } }
 }
 
@@ -177,15 +174,27 @@ test "settings offers only stable Codex upgrades" {
     assert !newer_codex("", "0.177.1")
 }
 
-fn verified_download(update: Update, dest: str) -> u8 needs { Aws, std.os.Libc, std.sys.Process, std.sys.Env } {
+@target(os: "windows")
+extern service WinSparkle {
+    fn download(@ptr version: [u16], @ptr path: [u16], probe: i32) -> u8 = "ka_winsparkle"
+}
+
+fn winsparkle(version: str, dest: str, probe: bool) -> u8 needs { WinSparkle } {
+    if std.os.target() is .Windows {
+        let installed = std.utf16.utf8_to_utf16(version)
+        let path = std.utf16.utf8_to_utf16(dest)
+        installed.push(0)
+        path.push(0)
+        return WinSparkle.download(installed, path, if probe { 1 } else { 0 })
+    }
+    12
+}
+
+fn verified_download(update: Update, dest: str) -> u8 needs { Aws, WinSparkle, std.os.Libc, std.sys.Fs } {
     try {
-        let cmd = download_cmd(update.url)
-        cmd.args.push("--max-filesize")
+        let status = winsparkle(client_version(), dest, false)
+        if status != 0 { return status }
         let limit = if update.size == 0 { MAX_INSTALLER } else { update.size }
-        cmd.args.push("$limit")
-        cmd.args.push("-o")
-        cmd.args.push(dest.clone())
-        let _ = std.sys.Process.run(cmd)?
         let bytes = std.bytes.Bytes.new()
         std.os.read_file(dest, mut bytes)?
         if bytes.len() == 0 || bytes.len() > limit || (update.size != 0 && bytes.len() != update.size) { return 14 }
@@ -195,7 +204,7 @@ fn verified_download(update: Update, dest: str) -> u8 needs { Aws, std.os.Libc, 
     } catch { _ => 13 }
 }
 
-fn windows_update(path: str) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
+fn windows_update(path: str, version: str) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Env } {
     // Windows validates both signatures and timestamp chains. Match the
     // publisher, so certificate renewal does not strand an older release.
     try {
@@ -204,21 +213,22 @@ fn windows_update(path: str) -> bool needs { std.os.Libc, std.sys.Process, std.s
         let env: Vec<str> = []
         for (key, value) in std.sys.Env.vars() {
             let lower = std.text.ascii_lower_str(key)
-            if lower != "karilaa_current" && lower != "karilaa_next" { env.push("$key=$value") }
+            if lower != "karilaa_current" && lower != "karilaa_next" && lower != "karilaa_version" { env.push("$key=$value") }
         }
         env.push("KARILAA_CURRENT=$worker")
         env.push("KARILAA_NEXT=$path")
+        env.push("KARILAA_VERSION=${version}.0")
         cmd.env = .Some(move env)
         let dollar = "$"
         cmd.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command",
-            "${dollar}a=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_CURRENT; ${dollar}b=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_NEXT; if (${dollar}a.Status -ne 'Valid' -or ${dollar}b.Status -ne 'Valid' -or ${dollar}a.SignerCertificate.Subject -ne ${dollar}b.SignerCertificate.Subject) { exit 1 }"]
+            "${dollar}a=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_CURRENT; ${dollar}b=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_NEXT; if ([Diagnostics.FileVersionInfo]::GetVersionInfo(${dollar}env:KARILAA_NEXT).FileVersion -ne ${dollar}env:KARILAA_VERSION -or ${dollar}a.Status -ne 'Valid' -or ${dollar}b.Status -ne 'Valid' -or ${dollar}a.SignerCertificate.Subject -ne ${dollar}b.SignerCertificate.Subject) { exit 1 }"]
         cmd.timeout_ns = 45000000000
         let _ = std.sys.Process.run(cmd)?
         true
     } catch { _ => false }
 }
 
-fn perform_update(home: str) -> u8 needs { Aws, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
+fn perform_update(home: str) -> u8 needs { Aws, WinSparkle, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } {
     let result = check_update()
     if result.failed { return 12 }
     let .Some(update) = result.candidate else { return 11 }
@@ -228,7 +238,7 @@ fn perform_update(home: str) -> u8 needs { Aws, std.os.Libc, std.sys.Fs, std.sys
         defer std.os.unlink_quiet(path)
         let status = verified_download(update, path)
         if status != 0 { return status }
-        if !windows_update(path) { return 16 }
+        if !windows_update(path, update.version) { return 16 }
         std.os.rename(path, join(home, "client-update.exe"))?
         0
     } catch { _ => 18 }

@@ -1,0 +1,76 @@
+namespace panel
+
+// Only the first check of a process can offer an update. A worker restart,
+// a later check or dismissing the prompt must never cause a second offer.
+@derive(Copy, Eq)
+pub enum Launch { Checking, Pending, Done }
+
+pub fn launch_result(mut launch: Launch, available: bool) {
+    if !available { launch = .Done }
+    else if launch == .Checking { launch = .Pending }
+}
+
+pub fn take_offer(mut launch: Launch, busy: bool) -> bool {
+    if busy || launch != .Pending { return false }
+    launch = .Done
+    true
+}
+
+fn update_offer(s: State, mut v: ui.View<Msg>, background: ui.StyleId) {
+    let p = palette(s)
+    let heading = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD) })
+    let note = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    v.col("offer", ui.Box { h: .Fill, justify: .Center, align: .Center, style: background }) { mut v =>
+        v.col("dialog", ui.Box { w: .Fixed(420.0), gap: 14.0 }) { mut v =>
+            v.text_box("title", tr(s.lang, "An update is available", "Доступно обновление", "Доступне оновлення"), .Fill, .Hug, heading)
+            let detail = if s.busy { tr(s.lang, "Wait for active chats to finish.", "Дождитесь завершения работы в чатах.", "Дочекайтеся завершення роботи в чатах.") }
+                else { tr(s.lang,
+                    "AI KaRiLaA will restart after updating. Your connection and settings will be saved.",
+                    "AI KaRiLaA перезапустится после обновления. Подключение и настройки сохранятся.",
+                    "AI KaRiLaA перезапуститься після оновлення. Підключення й налаштування збережуться.") }
+            v.text_box("detail", detail, .Fill, .Hug, note)
+            v.row("actions", ui.Box { gap: 10.0, pad: ui.Insets { top: 6.0 } }) { mut v =>
+                v.space()
+                button(s, mut v, "later", tr(s.lang, "Later", "Позже", "Пізніше"), ui.kit.ButtonStyle { kind: .Secondary }, .Cancel)
+                button(s, mut v, "update", tr(s.lang, "Update and restart", "Обновить и перезапустить", "Оновити й перезапустити"),
+                    ui.kit.ButtonStyle { kind: .Primary, disabled: s.busy || !s.available }, .Update)
+            }
+        }
+    }
+}
+
+test "launch offers a newer version once, defers while busy and ignores periodic discoveries" {
+    let launch = Launch.Checking
+    assert !take_offer(mut launch, false)
+    launch_result(mut launch, true)
+    assert !take_offer(mut launch, true)
+    assert take_offer(mut launch, false)
+    launch_result(mut launch, true)
+    assert !take_offer(mut launch, false)
+    launch = .Checking
+    launch_result(mut launch, false)
+    launch_result(mut launch, true)
+    assert !take_offer(mut launch, false)
+}
+
+test "the startup prompt fits all languages and blocks updating a busy computer" {
+    for lang in ["en", "ru", "uk"] {
+        let s = State { offer: true, available: true, lang: lang.clone(), busy: true, prerequisite: .Codex }
+        let w = ui.Scene.open<Msg>(128, 480.0, 220.0)
+        let host = ui.Window.headless(theme(s))
+        let _ = w.step_with(s, mut host, ui.OutlineText {}, draw)
+        let actions = ui.key("offer").child("dialog").child("actions")
+        let later = w.rect_of(actions.child("later")) ?? ui.Rect.zero()
+        let update = w.rect_of(actions.child("update")) ?? ui.Rect.zero()
+        assert later.w > 0.0 && later.right() < update.x && update.w > 0.0
+        assert update.right() <= 480.0 && update.bottom() < 220.0
+        let _ = on(mut s, .Update, ui.Cmds.new<Msg>())
+        assert s.action == .None
+        let _ = on(mut s, .Cancel, ui.Cmds.new<Msg>())
+        assert s.action == .Cancel
+        s.action = .None
+        s.busy = false
+        let _ = on(mut s, .Update, ui.Cmds.new<Msg>())
+        assert s.action == .Update
+    }
+}

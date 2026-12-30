@@ -3,6 +3,7 @@ namespace status
 // Keep the most recent verified answer across network failures. In particular,
 // a failed refresh must not hide an update already found by Settings.
 struct Discovery {
+    launch: panel.Launch = .Checking,
     available: bool = false,
     checking: bool = false,
     failed: bool = false,
@@ -10,6 +11,7 @@ struct Discovery {
 }
 
 fn checked(mut d: Discovery, code: u8, now: f64) {
+    panel.launch_result(mut d.launch, code == 10)
     d.checking = false
     d.failed = code != 0 && code != 10
     if !d.failed { d.available = code == 10 }

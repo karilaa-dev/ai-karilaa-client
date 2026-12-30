@@ -113,9 +113,13 @@ With a website that supports upload recovery, the client stages browser attachme
 
 **Upgrading a Mac from v0.0.6 or earlier** requires one manual install. Quit AI KaRiLaA from the menu bar, open the [latest signed disk image](https://github.com/karilaa-dev/ai-karilaa-client/releases/latest/download/ai-karilaa-macos-arm64.dmg), and drag AI KaRiLaA to Applications. Choose **Replace** and reopen it from Applications. Pairing and preferences are stored outside the app and stay in place.
 
-Windows and Mac check for a stable release at startup and every ten minutes. After a failed check they retry in one minute. Choose **Check for Updates…** in the tray or menu bar to refresh immediately. The same item changes to **Update…** when a release is available. Installation stays disabled while the worker is busy.
+On Windows and Mac, the startup check offers **Update and restart** or **Later** when a newer stable release is available. If work is already running, the prompt waits until the computer is idle. Choosing **Later** dismisses it for this launch. The tray keeps checking every ten minutes and retries failed checks after one minute. Choose **Check for Updates…** in the tray or menu bar to refresh immediately. The same item changes to **Update…** when a release is available. Installation stays disabled while the worker is busy.
 
-On Mac, [Sparkle](https://sparkle-project.org/) checks the signed appcast from the latest stable GitHub release, verifies the disk image and handles installation and relaunch. Requests from the website also open Sparkle on the Mac for confirmation. The Applications folder must be writable.
+For **AI KaRiLaA** updates requested from the paired website, confirm once on the website. The idle client installs the update and restarts without asking again on the computer. Local updates still ask for confirmation. If verification fails, the client keeps the installed version and reconnects.
+
+On Windows, [WinSparkle](https://winsparkle.org/) downloads the installer and verifies its Ed25519 signature. The client also checks the release checksum, version and Authenticode publisher. Setup runs under the current Windows account. You may see download progress.
+
+On Mac, [Sparkle](https://sparkle-project.org/) checks the signed feed from the latest stable GitHub release, verifies the disk image and handles installation and relaunch. Website updates require write access to the folder containing the app. If the folder requires administrator approval, update locally.
 
 On Linux, use `ai-karilaa update` for the client or `ai-karilaa codex update` for the CLI. Updating keeps the existing pairing and Full access setting.
 
@@ -151,6 +155,6 @@ The desktop CI workflow builds on all four platforms. Windows checks installatio
 
 Release automation lives in this repository. A push to main runs tests. Only a manual **Release desktop clients** run from main can sign and publish. Supply the exact version from `VERSION`. The workflow verifies the commit and unused version, reruns CI, signs and timestamps the Windows binaries and installer, signs and notarizes the Mac app and disk image, and packages Linux for both architectures. The Windows and Apple jobs have separate protected environments.
 
-Before the first signed Sparkle release, set `SPARKLE_PRIVATE_KEY` in the protected `macos-signing` environment to a base64-encoded 32-byte Ed25519 seed from Sparkle’s `generate_keys -x`. Keep this key stable and backed up. The packaging script derives the public key for the app, signs the final notarized disk image and `appcast.xml`, and verifies both signatures. Ad hoc test builds generate a disposable key and cannot install public updates.
+Both platforms use this app’s dedicated Ed25519 key. Keep `SPARKLE_PRIVATE_KEY` in the protected `macos-signing` environment stable and backed up. The Mac job receives the final Authenticode-signed installer and verifies that the derived public key matches `src/sparkle-key.h`. It signs and verifies both installers and their separate feeds, `appcast.xml` for Mac and `appcast-windows.xml` for Windows. Test signing uses disposable keys. The Windows worker also requires a matching Authenticode signature, so unsigned builds cannot install production updates.
 
 The workflow downloads the draft assets and checks them against `SHA256SUMS` before publishing a stable release here. The website looks for these published assets. No bot branch or deployment tag changes.

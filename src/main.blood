@@ -75,7 +75,7 @@ fn ensure_codex(home: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.En
 
 pub fn main() -> u8 {
     provide { Aws, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live,
-        Rename, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.os.Libc, http.DnsLookup } {
+        Rename, WinSparkle, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.os.Libc, http.DnsLookup } {
         let args = std.os.args()
         // A single local field check for the Linux wizard. Read from stdin so
         // an invitation is never visible in process arguments or diagnostics.
@@ -114,6 +114,9 @@ pub fn main() -> u8 {
                 if !ok { return 0 }
                 std.time.sleep(std.time.seconds(if status == 12 { 60 } else { 600 }))
             }
+        }
+        if args.len() == 1 && args[0] == "verify-updater" {
+            return winsparkle("", "", true)
         }
         if args.len() == 1 && args[0] == "update" {
             return perform_update(home)

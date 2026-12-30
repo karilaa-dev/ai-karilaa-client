@@ -65,6 +65,7 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'windows-client'
           ./scripts/package-windows.ps1 -StageOnly $stage
           ./scripts/package-windows.ps1 -PackOnly $stage
+          bun --no-env-file scripts/test-winsparkle.mjs "$stage\app\core\WinSparkle.dll"
       - name: Verify installation, setup and uninstall
         if: runner.os == 'Windows'
         run: ./scripts/test-windows.ps1 -Installer "dist/${{ matrix.package }}" -TestCodexInstall
