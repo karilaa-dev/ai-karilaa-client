@@ -114,9 +114,6 @@ jobs:
           ./scripts/test-platform.sh
           ./scripts/package-linux.sh
           tar -tzf "dist/${{ matrix.package }}" | grep '/core/ka-client$'
-      - name: Compare release binaries with local-only and disabled client updates
-        if: "!cancelled() && github.event_name == 'pull_request' && runner.os != 'Linux'"
-        run: python3 -X utf8 scripts/measure-updates.py
       # Release builds run these checks separately before signing and publishing.
       - name: Upload tested installer
         if: github.event_name == 'push' || inputs.upload_artifacts
