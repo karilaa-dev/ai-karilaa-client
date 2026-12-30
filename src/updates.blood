@@ -219,9 +219,17 @@ fn windows_update(path: str, version: str) -> bool needs { std.os.Libc, std.sys.
         env.push("KARILAA_NEXT=$path")
         env.push("KARILAA_VERSION=${version}.0")
         cmd.env = .Some(move env)
+        // Read the numeric VERSIONINFO fields set by Inno Setup. FileVersion
+        // is an optional display string and may have different formatting.
         let dollar = "$"
-        cmd.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command",
-            "${dollar}a=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_CURRENT; ${dollar}b=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_NEXT; if ([Diagnostics.FileVersionInfo]::GetVersionInfo(${dollar}env:KARILAA_NEXT).FileVersion -ne ${dollar}env:KARILAA_VERSION -or ${dollar}a.Status -ne 'Valid' -or ${dollar}b.Status -ne 'Valid' -or ${dollar}a.SignerCertificate.Subject -ne ${dollar}b.SignerCertificate.Subject) { exit 1 }"]
+        let verify = "${dollar}ErrorActionPreference='Stop'; "
+        verify.push("${dollar}v=[Diagnostics.FileVersionInfo]::GetVersionInfo(${dollar}env:KARILAA_NEXT); ")
+        verify.push("${dollar}version=(${dollar}v.FileMajorPart,${dollar}v.FileMinorPart,${dollar}v.FileBuildPart,${dollar}v.FilePrivatePart) -join '.'; ")
+        verify.push("if (${dollar}version -ne ${dollar}env:KARILAA_VERSION) { exit 1 }; ")
+        verify.push("${dollar}a=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_CURRENT; ")
+        verify.push("${dollar}b=Get-AuthenticodeSignature -LiteralPath ${dollar}env:KARILAA_NEXT; ")
+        verify.push("if (${dollar}a.Status -ne 'Valid' -or ${dollar}b.Status -ne 'Valid' -or ${dollar}a.SignerCertificate.Subject -ne ${dollar}b.SignerCertificate.Subject) { exit 1 }")
+        cmd.args = ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", move verify]
         cmd.timeout_ns = 45000000000
         let _ = std.sys.Process.run(cmd)?
         true

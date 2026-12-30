@@ -262,8 +262,10 @@ try {
         if (!(Test-Path -LiteralPath $binary)) { throw "Missing installed binary $binary" }
     }
     $version = (Get-Content "$install\core\VERSION" -Raw).Trim()
-    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($installerPath).FileVersion -ne "$version.0") {
-        throw 'Setup version does not match the release'
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($installerPath)
+    $actual = ($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart) -join '.'
+    if ($actual -ne "$version.0") {
+        throw "Setup version $actual does not match release $version.0"
     }
     $probe = Start-Process -FilePath "$install\core\ka-client.exe" -PassThru -Environment $isolated -ArgumentList 'verify-updater'
     if (!$probe.WaitForExit(10000) -or $probe.ExitCode) { throw 'WinSparkle DLL or verification key failed to load.' }
