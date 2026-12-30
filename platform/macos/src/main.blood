@@ -41,6 +41,7 @@ fn step(app: Obj) needs { Cocoa } {
 
 fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     needs { Cocoa, std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc, ui.WindowHost } {
+    let logo = panel.load_logo("$resources/logo.rgba")
     let .Some(image) = icon("$resources/Tray.png") else { return 1 }
     let .Some(cls) = Cocoa.subclass(Cocoa.objects(), c"KarilaaTrayController", 0) else { return 1 }
     let sel = Cocoa.selector(c"choose:")
@@ -60,7 +61,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
     let close = option(menu, target, sel, tr(lang, "Close", "Закрыть", "Закрити"), "xmark.circle")
     let ready = Cocoa.sparkle_start()
     if verify {
-        if !ready { return 1 }
+        if !ready || logo.len() != 64 * 64 * 4 { return 1 }
         // Exercise the native menu and progress callbacks without pairing
         // or touching the build host's user preferences.
         if !verify_setup() { return 1 }
@@ -96,7 +97,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
         // unpaired, no tray callback can change or reconnect the old worker.
         let paired = invoke(exe, "status")
         if !paired || !invoke(exe, "check") {
-            if !setup(app, exe, home, paired, mut discovery) { return 0 }
+            if !setup(app, exe, home, logo, paired, mut discovery) { return 0 }
         }
         let bar = Cocoa.bar(Cocoa.bars())
         let item = Cocoa.item(bar, -1.0)
@@ -159,7 +160,7 @@ fn run(app: Obj, exe: str, resources: str, home: str, verify: bool) -> u8
                     state.available = discovery.available
                     state.check_failed = discovery.failed
                     if toggle { panel.request_full(mut state) }
-                    let result = editor(app, exe, mut state, mut worker, tray, mut discovery)
+                    let result = editor(app, exe, logo, mut state, mut worker, tray, mut discovery)
                     busy = state.busy
                     if result == .Settings { show_settings = true }
                     if result == .Update && ready {

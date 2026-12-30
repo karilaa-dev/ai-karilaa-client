@@ -24,7 +24,11 @@ fn window_title(s: State) -> str {
     tr(s.lang, "Set up AI KaRiLaA", "Настройка AI KaRiLaA", "Налаштування AI KaRiLaA")
 }
 
-pub fn open(mut s: State) -> Window needs { ui.WindowHost } {
+pub fn load_logo(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    try { std.sys.Fs.read(path)? } catch { _ => Vec.new<u8>() }
+}
+
+pub fn open(mut s: State, pixels: [u8]) -> Window needs { ui.WindowHost } {
     if s.pairing { s.page = 1 }
     s.current_site = s.site.clone()
     s.current_folder = s.folder.clone()
@@ -35,6 +39,8 @@ pub fn open(mut s: State) -> Window needs { ui.WindowHost } {
         min_w_pt: if s.offer { width } else { 792.0 }, min_h_pt: if s.offer { height } else { 480.0 },
     })
     let _ = host.set_dock_icon_visible(false)
+    // Texture IDs belong to one host. A reopened panel needs a fresh upload.
+    s.logo = if pixels.len() == 64 * 64 * 4 { host.upload_image(pixels, 64, 64) } else { ui.ImageId.none() }
     Window {
         host: move host,
         scene: ui.Scene.open<Msg>(128, width, height),

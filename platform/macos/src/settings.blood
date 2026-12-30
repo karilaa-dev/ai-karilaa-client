@@ -105,7 +105,7 @@ test "selecting Settings again restores the same hidden window" {
         let _ = Cocoa.policy(app, 1)
         Cocoa.launch(app)
         let state = panel.State {}
-        let window = panel.open(mut state)
+        let window = panel.open(mut state, b"")
         defer window.close()
         assert window.valid()
         let .Some(native) = Cocoa.native_window(window.host.host_handle()) else { assert false; return }
@@ -120,12 +120,12 @@ test "selecting Settings again restores the same hidden window" {
 
 /// Blood UI owns the native event pump while its window is open. Keep
 /// refreshing the status item from the worker, including during update checks.
-fn editor(app: Obj, exe: str, mut s: panel.State,
+fn editor(app: Obj, exe: str, logo: [u8], mut s: panel.State,
     mut worker: std.sys.IoChild, item: Tray, mut discovery: Discovery) -> Outcome
     needs { Cocoa, std.sys.Process, ui.WindowHost } {
     let service = Cocoa.login(Cocoa.services())
     s.login = Cocoa.login_status(service) == 1
-    let window = panel.open(mut s)
+    let window = panel.open(mut s, logo)
     defer window.close()
     defer panel.close_warning(mut s)
     defer save("Appearance", if s.dark { "dark" } else { "light" })

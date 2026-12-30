@@ -1,6 +1,7 @@
 Package {
     name: "karilaa"
     entry: "karilaa.main"
+    windows: Windows { icon: "assets/logo.ico", product: "AI KaRiLaA", description: "AI KaRiLaA worker" }
     toolchain: "0.0.28"
     ffi: Ffi {
         symbols: ["ka_public", "ka_shared", "ka_derive", "ka_sha_init", "ka_sha_update", "ka_sha_finish",

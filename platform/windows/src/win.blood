@@ -29,6 +29,7 @@ extern service Win {
     fn next(mut msg: Msg, w: u64, lo: u32, hi: u32, remove: u32) -> i32 = "PeekMessageW"
     fn translate(msg: Msg) -> i32 = "TranslateMessage"
     fn dispatch(msg: Msg) -> u64 = "DispatchMessageW"
+    fn metric(index: i32) -> i32 = "GetSystemMetrics"
     fn load_image(h: u64, @ptr path: [u16], typ: u32, w: i32, ht: i32, flags: u32) -> u64 = "LoadImageW"
     fn destroy_icon(icon: u64) -> i32 = "DestroyIcon"
     fn notify(op: u32, @ptr bytes: [u8]) -> i32 = "Shell_NotifyIconW"

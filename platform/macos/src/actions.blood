@@ -6,12 +6,15 @@ struct ProgressPanel { window: Obj, spinner: Obj, text: Obj }
 fn progress_panel(label: str) -> ProgressPanel needs { Cocoa } {
     let height = 72.0
     let window = Cocoa.make_panel(Cocoa.alloc(Cocoa.progress_panels()),
-        Rect { x: 0.0, y: 0.0, width: 420.0, height }, 1, 2, false)
+        Rect { x: 0.0, y: 0.0, width: 460.0, height }, 1, 2, false)
     Cocoa.caption(window, ns("AI KaRiLaA"))
     Cocoa.hide_in_background(window, false)
     let content = Cocoa.content(window)
+    let logo = Cocoa.image_view(Cocoa.image_views(), Cocoa.app_image(Cocoa.app(Cocoa.app_class())))
+    Cocoa.set_frame(logo, Rect { x: 18.0, y: 18.0, width: 36.0, height: 36.0 })
+    Cocoa.add(content, logo)
     let spinner = Cocoa.autorelease(Cocoa.frame(Cocoa.alloc(Cocoa.indicators()),
-        Rect { x: 20.0, y: height - 52.0, width: 32.0, height: 32.0 }))
+        Rect { x: 412.0, y: 20.0, width: 32.0, height: 32.0 }))
     Cocoa.indicator_style(spinner, 1)
     Cocoa.indeterminate(spinner, true)
     Cocoa.add(content, spinner)

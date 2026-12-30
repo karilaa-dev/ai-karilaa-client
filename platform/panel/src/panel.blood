@@ -47,6 +47,7 @@ pub enum Prerequisite { Off, Checking, Blocked, Codex, Ready }
 enum Warning { None, Disconnect, Full }
 
 pub struct State {
+    logo: ui.ImageId = ui.ImageId.none()
     pub all_users: bool = false
     pub pair_error: str = ""
     warning: Warning = .None

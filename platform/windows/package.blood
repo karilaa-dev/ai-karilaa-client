@@ -1,9 +1,10 @@
 Package {
   name: "tray"
   entry: "tray.main"
+  windows: Windows { icon: "logo.ico", product: "AI KaRiLaA", description: "AI KaRiLaA" }
   deps: [Dep { name: "panel", allow_ffi: true }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
   ffi: Ffi {
-    symbols: ["LocalAlloc","LocalFree","OleInitialize","OleUninitialize","SHBrowseForFolderW","SHGetPathFromIDListEx","CoTaskMemFree","CreateWindowExW", "DestroyWindow", "GetActiveWindow", "SetWindowTextW", "ShowWindow", "SendMessageW", "SetWindowLongPtrW", "DefWindowProcW", "PostMessageW", "PeekMessageW", "DispatchMessageW", "TranslateMessage", "LoadImageW", "DestroyIcon", "SetForegroundWindow", "GetCursorPos", "CreatePopupMenu", "TrackPopupMenu", "AppendMenuW", "DestroyMenu", "Shell_NotifyIconW", "ShellExecuteW", "GetStockObject", "MessageBoxW", "ka_window_proc", "CreateMutexW", "GetLastError", "CloseHandle", "RegSetKeyValueW", "RegDeleteKeyValueW", "IsDialogMessageW", "SetFocus", "GetUserDefaultUILanguage", "GetTickCount64", "EnableWindow", "SHGetFolderPathW"]
+    symbols: ["LocalAlloc","LocalFree","OleInitialize","OleUninitialize","SHBrowseForFolderW","SHGetPathFromIDListEx","CoTaskMemFree","CreateWindowExW", "DestroyWindow", "GetActiveWindow", "SetWindowTextW", "ShowWindow", "SendMessageW", "SetWindowLongPtrW", "DefWindowProcW", "PostMessageW", "PeekMessageW", "DispatchMessageW", "TranslateMessage", "GetSystemMetrics", "LoadImageW", "DestroyIcon", "SetForegroundWindow", "GetCursorPos", "CreatePopupMenu", "TrackPopupMenu", "AppendMenuW", "DestroyMenu", "Shell_NotifyIconW", "ShellExecuteW", "GetStockObject", "MessageBoxW", "ka_window_proc", "CreateMutexW", "GetLastError", "CloseHandle", "RegSetKeyValueW", "RegDeleteKeyValueW", "IsDialogMessageW", "SetFocus", "GetUserDefaultUILanguage", "GetTickCount64", "EnableWindow", "SHGetFolderPathW"]
     windows: Link { libs: ["user32", "shell32", "gdi32", "advapi32", "kernel32","ole32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
   }
 }

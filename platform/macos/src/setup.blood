@@ -163,13 +163,13 @@ fn pair(mut window: panel.Window, mut s: panel.State, exe: str) -> u8
     panel_task(mut window, mut s, exe, "setup", label, data)
 }
 
-fn setup(app: Obj, exe: str, home: str, paired: bool, mut discovery: Discovery) -> bool
+fn setup(app: Obj, exe: str, home: str, logo: [u8], paired: bool, mut discovery: Discovery) -> bool
     needs { Cocoa, std.sys.Process, std.sys.Env, ui.WindowHost } {
     let s = read_settings(exe, home, true)
     s.resume = paired
     s.prerequisite = .Checking
     Cocoa.activate(app, true)
-    let window = panel.open(mut s)
+    let window = panel.open(mut s, logo)
     defer window.close()
     if !window.valid() { window_failed(s.lang); return false }
     if !requirements(mut window, mut s, exe, false) { return false }

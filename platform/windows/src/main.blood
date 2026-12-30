@@ -31,10 +31,11 @@ fn run(mut d: Desktop, mut monitor: std.sys.IoChild) -> TrayExit
     let w = d.owner
     let base = d.base.clone()
     let lang = d.model.lang.clone()
-    let icon = Win.load_image(0, wide(at(base, "logo.ico")), 1, 16, 16, 0x10)
+    let size = Win.metric(49) // SM_CXSMICON
+    let icon = Win.load_image(0, wide(at(base, "logo.ico")), 1, size, size, 0x10)
     if icon == 0 { return .Failed }
     defer { let _ = Win.destroy_icon(icon) }
-    let busy = Win.load_image(0, wide(at(base, "logo-busy.ico")), 1, 16, 16, 0x10)
+    let busy = Win.load_image(0, wide(at(base, "logo-busy.ico")), 1, size, size, 0x10)
     if busy == 0 { return .Failed }
     defer { let _ = Win.destroy_icon(busy) }
     let activity = Activity {
@@ -123,7 +124,7 @@ fn wait_for_task(mut d: Desktop, mut monitor: std.sys.IoChild, mut worker: std.s
         }
         if d.window.is_none() && panel.take_offer(mut d.launch, activity.active) {
             d.model.offer = true
-            let win = panel.open(mut d.model)
+            let win = panel.open(mut d.model, d.logo)
             if win.valid() { d.window = .Some(move win) }
             else { win.close(); d.model.offer = false }
         }
@@ -205,7 +206,8 @@ pub fn main() -> u8 {
         let _ = Win.proc(window, -4, Win.callback().raw())
         try { std.sys.Fs.make_dir_all(state)? } catch { _ => return 1 }
         let model = read_prefs(state, lang)
-        let desktop = Desktop { owner: window, exe, base, state, model }
+        let logo = panel.load_logo(at(base, "logo.rgba"))
+        let desktop = Desktop { owner: window, exe, base, state, model, logo }
         defer dispose(move desktop)
         let options = std.sys.SpawnOptions.piped()
         options.stderr = .Null

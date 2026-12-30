@@ -4,7 +4,7 @@ namespace tray
 // The idle tray keeps its small, hidden Win32 message owner.
 struct Desktop {
     base: str, state: str, exe: str, owner: u64,
-    model: panel.State,
+    model: panel.State, logo: Vec<u8>,
     launch: panel.Launch = .Checking,
     window: Option<panel.Window> = .None,
     scan: Option<std.sys.IoChild> = .None,
@@ -131,7 +131,7 @@ fn open_panel(mut d: Desktop, pairing: bool) -> bool needs { Win, ui.WindowHost,
     load_defaults(mut d)
     d.model.pairing = pairing
     d.model.page = if pairing { 1 } else { 0 }
-    let win = panel.open(mut d.model)
+    let win = panel.open(mut d.model, d.logo)
     if !win.valid() {
         win.close()
         let _ = Win.alert(d.owner, wide(tr(d.model.lang, "Could not open the settings window.",
@@ -216,7 +216,7 @@ fn dialog_task(mut d: Desktop, cmd: std.sys.Command, input: str, browser: bool, 
 }
 
 fn dispose(move d: Desktop) needs { ui.WindowHost, std.sys.Process } {
-    let Desktop { base: _, state: _, exe: _, owner: _, model: _, launch: _, window, scan } = move d
+    let Desktop { base: _, state: _, exe: _, owner: _, model: _, logo: _, launch: _, window, scan } = move d
     if move scan is .Some(child) { child.abort() }
     if move window is .Some(win) { win.close() }
 }

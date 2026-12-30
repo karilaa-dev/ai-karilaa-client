@@ -271,6 +271,21 @@ try {
     if (!$probe.WaitForExit(10000) -or $probe.ExitCode) { throw 'WinSparkle DLL or verification key failed to load.' }
     if (Get-ChildItem "$install\core" -Filter 'codex*') { throw 'Unexpected bundled Codex runtime' }
     Add-Type -AssemblyName System.Drawing.Common
+    if ((Get-Item "$install\logo.rgba").Length -ne 64 * 64 * 4) { throw 'Invalid panel logo' }
+    foreach ($path in @($installerPath, $uninstaller, $exe, "$install\core\ka-client.exe")) {
+        $icon = [Drawing.Icon]::ExtractIcon($path, 0, 32)
+        if (!$icon) { throw "Missing embedded icon in $path" }
+        $icon.Dispose()
+    }
+    foreach ($name in 'welcome.bmp', 'header.bmp') {
+        $art = [Drawing.Bitmap]::new("$PSScriptRoot\..\platform\windows\$name")
+        try {
+            $center = $art.GetPixel($art.Width / 2, $art.Height / 2)
+            if ($center.A -eq 0 -or $center.GetBrightness() -le $art.GetPixel(0, 0).GetBrightness()) {
+                throw "Missing visible logo in $name"
+            }
+        } finally { $art.Dispose() }
+    }
     $icons = foreach ($path in @("$install\logo.ico", "$install\logo-busy.ico")) {
         $ico = [Drawing.Icon]::new($path, 16, 16)
         try { (Get-FileHash -LiteralPath $path).Hash } finally { $ico.Dispose() }

@@ -56,6 +56,7 @@ version=$(tr -d '\r\n' < "$root/VERSION")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric client version." >&2; exit 1; }
 plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
+cp "$icons/logo.rgba" "$resources/"
 cp "$icons/icon-192.png" "$resources/Tray.png"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$icons/icon-512.png" --out "$work/Logo.iconset/icon_${size}x${size}.png" >/dev/null
@@ -86,8 +87,21 @@ else
   "$work/test-sparkle"
   codesign --force --sign - "$app"
 fi
+cp "$resources/Logo.icns" "$work/volume/.VolumeIcon.icns"
 ln -s /Applications "$work/volume/Applications"
-hdiutil create -ov -format ULMO -volname "AI KaRiLaA" -srcfolder "$work/volume" "$dmg"
+# Finder reads the custom-icon flag from the mounted volume root. Creating
+# an image from a folder does not preserve that flag on the root itself.
+writable="$work/volume.dmg"
+hdiutil create -format UDRW -volname "AI KaRiLaA" -srcfolder "$work/volume" "$writable"
+(
+  mountpoint="$work/mounted"
+  hdiutil attach -nobrowse -noautoopen -mountpoint "$mountpoint" "$writable"
+  trap 'hdiutil detach "$mountpoint"' EXIT
+  cmp "$resources/Logo.icns" "$mountpoint/.VolumeIcon.icns"
+  xcrun SetFile -a C "$mountpoint"
+  [[ $(xcrun GetFileInfo -a "$mountpoint") == *C* ]]
+)
+hdiutil convert "$writable" -format ULMO -o "$dmg"
 if "$sign"; then sign_release "$dmg"; fi
 # Sign only final installer bytes, after notarization or Authenticode. The
 # private key stays in the protected Mac job and reaches sign_update on stdin.

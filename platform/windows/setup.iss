@@ -10,11 +10,15 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\logo.ico
-SetupIconFile={#Icon}
+SetupIconFile={#Files}\logo.ico
+WizardImageFile=welcome.bmp
+WizardSmallImageFile=header.bmp
 Compression=lzma2/max
 SolidCompression=yes
 #if Ver >= EncodeVer(6, 6, 0)
 WizardStyle=modern dynamic
+WizardImageFileDynamicDark=welcome.bmp
+WizardSmallImageFileDynamicDark=header.bmp
 #else
 WizardStyle=modern
 #endif
@@ -55,6 +59,18 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Root: HKCU; Subkey: "Software\AI Karilaa"; Flags: uninsdeletekey
 
 [Code]
+procedure InitializeWizard;
+begin
+  { Leave a margin around the logo and use the whole row for the folder instructions. }
+  with WizardForm do begin
+    WizardSmallBitmapImage.SetBounds(WizardSmallBitmapImage.Left + ScaleX(6),
+      WizardSmallBitmapImage.Top + ScaleY(8), ScaleX(40), ScaleY(40));
+    SelectDirBitmapImage.Visible := False;
+    SelectDirLabel.Left := DirEdit.Left;
+    SelectDirLabel.Width := DirBrowseButton.Left + DirBrowseButton.Width - DirEdit.Left;
+  end;
+end;
+
 function IsUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';
