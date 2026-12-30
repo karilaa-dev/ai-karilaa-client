@@ -1,8 +1,8 @@
 // Loopback-only exercise of the native worker, authenticated channel, tray pipe and Codex.
 import assert from "node:assert/strict";
-import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter, on } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -123,6 +123,7 @@ async function connect(pinned = true) {
   assert.equal(hello.clientVersion, version);
   assert.equal(hello.codexVersion, codexVersion);
   assert.equal(hello.uploadRevisions, true);
+  assert.equal(hello.verifiedToolImageSnapshots, true);
   assert.equal(hello.clientUpdate, true);
   assert.equal(hello.codexUpdate, !pinned, "Pinned Codex paths cannot be replaced remotely");
   return { ws, encode, reply, hello };
@@ -188,20 +189,22 @@ async function checkLinuxAuto(session, folder, send, reply) {
 
 // Independent browser peer. The desktop holds its completed temporary file
 // until the caller can persist the opaque revision for later reconciliation.
-async function checkUploads(folder, send, reply) {
-  const rpc = async request => {
+async function checkComputerFiles(folder, send, reply) {
+  const exchange = async (request, ok = true) => {
     const id = randomUUID();
     send({ id, folder, mode: "auto", ...request });
     const result = await reply();
     assert.equal(result.id, id);
-    assert.equal(result.ok, true, request.action);
-    return result.data;
+    assert.equal(result.ok, ok, request.action);
+    return result;
   };
+  const rpc = async request => (await exchange(request)).data;
   const publicKey = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "X25519",
     x: Buffer.from(await rpc({ action: "key" }), "base64").toString("base64url") } });
   const browser = generateKeyPairSync("x25519");
   const secret = diffieHellman({ privateKey: browser.privateKey, publicKey });
   const peer = Buffer.from(browser.publicKey.export({ format: "jwk" }).x, "base64url").toString("base64");
+  await checkSnapshots(folder, exchange, secret, peer);
   for (const edit of [false, true]) {
     const session = randomUUID();
     const path = ".karilaa-files/" + randomUUID() + "/" + session + "-doc.txt";
@@ -225,6 +228,84 @@ async function checkUploads(folder, send, reply) {
       assert.equal(await rpc(discard), "absent");
     }
   }
+}
+
+// Two views of the same path must still show their respective bytes after
+// the source changes or disappears. Only a browser peer gets the plaintext.
+async function checkSnapshots(folder, exchange, secret, peer) {
+  const path = "frame.PNG";
+  const first = randomUUID(), second = randomUUID();
+  const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+  const image = readFileSync(join(root, "assets/icon-192.png"));
+  const replacement = readFileSync(join(root, "assets/icon-512.png"));
+  const target = join(folder, path);
+  writeFileSync(target, image);
+  const capture = { action: "snapshot", path, snapshot: first, limit: 12 * 1024 * 1024, snapshotSha256: digest(readFileSync(target)) };
+  for (const snapshotSha256 of [undefined, "", "a".repeat(63), "g".repeat(64), capture.snapshotSha256.toUpperCase(), digest(replacement)]) {
+    await exchange({ ...capture, snapshotSha256 }, false);
+  }
+  for (const fields of [{ snapshot: "" }, { snapshot: "invalid" }, { path: "../frame.PNG" }, { limit: image.length - 1 },
+    { mode: "full" }, { path: ".git/frame.png" }, { path: "scope.txt" }]) {
+    await exchange({ ...capture, ...fields }, false);
+  }
+  if (!windows) {
+    symlinkSync(target, join(folder, "alias.png"));
+    symlinkSync(folder, join(folder, "nested"));
+    for (const bad of ["alias.png", "nested/frame.PNG"]) await exchange({ ...capture, path: bad }, false);
+  }
+  const result = await exchange(capture);
+  assert.equal(result.data, "");
+  assert.equal(result.size, image.length);
+  const cache = join(state, "tool-images");
+  const [name] = readdirSync(cache);
+  assert.match(name, /^[a-f0-9]{64}$/);
+  if (!windows) {
+    assert.equal(statSync(cache).mode & 0o077, 0);
+    assert.equal(statSync(join(cache, name)).mode & 0o077, 0);
+  }
+  // A later view of the same path can race a program overwriting the screenshot.
+  const pending = { ...capture, snapshot: second, snapshotSha256: digest(readFileSync(target)) };
+  writeFileSync(target, replacement);
+  await exchange(pending, false);
+  assert.deepEqual(readdirSync(cache), [name]);
+  const updated = digest(readFileSync(target));
+  await exchange({ ...capture, snapshotSha256: updated }, false);
+  await exchange({ ...pending, snapshotSha256: updated });
+  const stat = { action: "stat", path, snapshot: first };
+  assert.equal((await exchange({ action: "stat", path })).size, replacement.length);
+  await exchange({ ...stat, snapshot: "" }, false);
+  await exchange({ ...stat, snapshot: randomUUID() }, false);
+  await exchange({ ...stat, path: "other.png" }, false);
+  mkdirSync(join(folder, "other"));
+  await exchange({ ...stat, folder: join(folder, "other") }, false);
+  await exchange({ ...stat, action: "read" }, false);
+  writeFileSync(target, "<svg>content</svg>");
+  await exchange({ ...capture, snapshot: randomUUID(), snapshotSha256: digest(readFileSync(target)) }, false);
+  rmSync(target);
+  for (const [snapshot, bytes] of [[first, image], [second, replacement]]) {
+    assert.equal((await exchange({ ...stat, snapshot })).size, bytes.length);
+    const session = randomUUID();
+    const key = Buffer.from(hkdfSync("sha256", secret, session, "ai-karilaa-file-v1/preview", 32));
+    const preview = { action: "preview", snapshot, path, session, peer, limit: 1024 * 1024 };
+    await exchange({ ...preview, peer: "" }, false);
+    const response = await exchange(preview);
+    const data = Buffer.from(response.data, "base64");
+    assert.equal(response.end, true);
+    const decipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+    decipher.setAAD(Buffer.from("0/1"));
+    decipher.setAuthTag(data.subarray(-16));
+    assert.deepEqual(Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]), bytes);
+  }
+  // Fill the remaining slots without hundreds of network round trips. The
+  // first snapshot is oldest, so a new view must evict only that version.
+  utimesSync(join(cache, name), 1_600_000_000, 1_600_000_000);
+  for (let i = 0; i < 254; i++) writeFileSync(join(cache, i.toString(16).padStart(64, "0")), "fixture");
+  writeFileSync(target, image);
+  await exchange({ ...capture, snapshot: randomUUID() });
+  assert.equal(readdirSync(cache).length, 256);
+  await exchange(stat, false);
+  assert.equal((await exchange({ ...stat, snapshot: second })).size, replacement.length);
+  console.log("Private snapshots, path isolation, eviction and encrypted previews after screenshot replacement passed.");
 }
 
 async function check() {
@@ -282,7 +363,7 @@ async function check() {
   assert.equal(answer.id, second);
   assert("result" in answer.packet);
   if (process.platform === "linux") await checkLinuxAuto(second, folder, send, reply);
-  await checkUploads(folder, send, reply);
+  await checkComputerFiles(folder, send, reply);
   send({ action: "close", id: randomUUID(), session: second });
   send(key);
   assert.equal((await reply()).ok, true);
@@ -400,6 +481,7 @@ try {
     Promise.all([check(), child.exited.then(code => assert.equal(code, 42)), new Response(child.stdout).text()]), timeout,
   ]);
   assert(!existsSync(config), "Authenticated revocation must forget the pairing");
+  assert.deepEqual(readdirSync(join(state, "tool-images")), [], "Revocation must clear local previews");
   assert.match(activity, /^0*10+$/, "Expected one busy period followed by idle");
   console.log("Authenticated handshake, tamper and replay rejection, session isolation, tray activity and revocation passed.");
 } finally {

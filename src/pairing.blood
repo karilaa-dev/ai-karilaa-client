@@ -78,15 +78,37 @@ fn setup_computer(home: str, site: str, name: str, folder: str, input: str) -> u
     enroll(home, site, name, folder, code)
 }
 
+fn normalize_pair_code(input: str) -> str {
+    input.trim().replace(" ", "").replace("-", "")
+}
+
+fn pairing_key(code: str) -> Option<[u8; 32]> {
+    if code.len() != 80 { return .None }
+    let parts = code.split(".")
+    if parts.len() != 3 || parts[0] != "K2" || parts[1].len() != 32 { return .None }
+    for c in parts[1].chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70) { return .None }
+    }
+    decode_key(parts[2])
+}
+
+fn validate_setup_field(field: str, value: str) -> u8 {
+    match field {
+        "website" => if !setup_origin(value).is_empty() { 0 } else { 44 },
+        "code" => if pairing_key(normalize_pair_code(value)).is_some() { 0 } else { 45 },
+        "folder" => {
+            if !absolute(value, windows()) || has_controls(value) || value.len() > 2048 || value.trim() != value { return 46 }
+            for part in value.split("/") { if part.len() > 255 { return 46 } }
+            0
+        },
+        _ => 1,
+    }
+}
+
 fn enroll(home: str, site: str, name: str, folder: str, code: str) -> u8
     needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Random } {
-    if code.len() != 80 { return 45 }
+    let .Some(server) = pairing_key(code) else { return 45 }
     let parts = code.split(".")
-    if parts.len() != 3 || parts[0] != "K2" || parts[1].len() != 32 { return 45 }
-    for c in parts[1].chars() {
-        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70) { return 45 }
-    }
-    let .Some(server) = decode_key(parts[2]) else { return 45 }
     let .Some(secret) = random_secret() else { return 1 }
     defer std.mem.volatile_zero(mut secret)
     let peer = std.enc.base64_str(std.crypto.x25519_public(secret), .Standard)
@@ -140,6 +162,25 @@ test "website copied from the computer settings page" {
     assert setup_origin("https://ai.example.org\nbad").is_empty()
 }
 
+test "offline setup field checks use the enrollment formats" {
+    assert validate_setup_field("website", "https://example.org/chat/?view=computers") == 0
+    assert validate_setup_field("website", "http://example.org") == 44
+    assert validate_setup_field("website", "https://example.org:70000") == 44
+    let code = "K2.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk="
+    assert validate_setup_field("code", code) == 0
+    assert validate_setup_field("code", code.replace("K2.", " K2. -")) == 0
+    assert validate_setup_field("code", code.replace("A", "G")) == 45
+    assert validate_setup_field("code", code.replace("=", "!")) == 45
+    assert validate_setup_field("code", "---") == 45
+    assert validate_setup_field("folder", "relative") == 46
+    if !windows() {
+        assert validate_setup_field("folder", "/my work") == 0
+        assert validate_setup_field("folder", "/a/../b") == 46
+        assert validate_setup_field("folder", "/a\tb") == 46
+        assert validate_setup_field("folder", "/my work ") == 46
+    }
+}
+
 fn paired_with(home: str, cfg: Config) -> bool needs { std.sys.Fs } {
     if read_config(home) is .Some(current) { return current.Peer == cfg.Peer }
     false
@@ -154,6 +195,7 @@ fn disconnect(home: str, path: str) -> u8
     try {
         if std.sys.Fs.exists(path)? { std.os.unlink(path)? }
     } catch { _ => return 49 }
+    clear_snapshots(home)
     if saved is .Some(cfg) && !notify_disconnect(cfg) {
         try { std.sys.Stdio.write_out("offline\n")? } catch { _ => () }
     }

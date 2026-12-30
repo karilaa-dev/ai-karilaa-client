@@ -4,6 +4,10 @@
 
 The server runs the model and keeps the conversation, file references and command output. The client opens an outbound connection and starts the installed Codex execution service. Browser uploads and previews travel through the server as encrypted chunks. Files stay on the computer. Open a preview with the client running and the file in its original location. Content printed by commands can still reach the model and the server. The website supplies the browser code and distributes public keys, so use a site you trust.
 
+When the agent uses `view_image` in the selected folder, a compatible website can ask the client to keep a local copy for the tool preview. The client saves it only if its SHA-256 digest matches the digest of the image that `view_image` read. If the file changed before capture or the website can’t identify which version the agent saw, the website can offer a labeled preview of the current file instead. Once saved, the copy lets you review earlier screenshots even when a program reuses the same filename. Expand the tool in chat while the computer is connected. The browser retrieves the copy through the encrypted file transfer.
+
+The client stores these copies in its private `tool-images` directory outside the project. It accepts PNG, JPEG, GIF, WebP and AVIF up to 12 MiB each. It removes the oldest copies as needed to stay within 256 images and 128 MiB, and clears them on disconnecting the website or receiving a revocation. Closing the app preserves the cache. If the client removes a snapshot, its preview stays unavailable even if another image now occupies the same path.
+
 ## Connection security
 
 Setup opens the selected website in your browser. Confirm only a request you started on this computer. The website uses a random key from the URL fragment to encrypt a one-time invitation. The client retrieves the encrypted callback over outbound HTTPS. It does not listen on a local port. The key stays in the app and browser, and the request expires after three minutes. Manual setup accepts the same kind of invitation as a K2 code. Both paths pin the server public key and authenticate the enrollment response before saving the connection.
@@ -34,6 +38,8 @@ Run `ai-karilaa-windows-x64-setup.exe` as your regular user. The app opens autom
 - **Just me** is the default. OpenAI’s official installer installs Codex for your Windows account and updates your user PATH.
 - **All users** uses Microsoft WinGet to install the `OpenAI.Codex` package system-wide. You need WinGet and administrator approval. AI KaRiLaA and its connection still belong to your account.
 
+If Windows blocks a folder link during **Just me** setup (error 76), AI KaRiLaA checks the downloaded release directly. It can use that copy if the version matches and the execution service works. In that case, the `codex` command may still be missing from your terminal’s PATH.
+
 The wizard shows the current step, elapsed time and Codex version when available. If you previously saw error 47, choose **Check again** to look for a working installation before retrying. **Copy details** copies the error codes without file paths or raw installer logs.
 
 When both tools show **Ready**, choose **Continue**. The default folder is `Documents\AI KaRiLaA`. Setup tests the Codex sandbox. If the first check fails, it asks before using the alternative Windows sandbox, which may need administrator approval. Setup stops if neither works.
@@ -55,6 +61,10 @@ curl -fsSL https://raw.githubusercontent.com/karilaa-dev/ai-karilaa-client/main/
 ```
 
 The default directory is `~/.ai-karilaa`. The installer follows your locale. Set `AI_KARILAA_LANGUAGE` to `en`, `ru` or `uk` to choose another language. The installer asks before enabling the service at login.
+
+If a setup entry is invalid, correct it at the same prompt. Pairing codes are checked locally for formatting. The website checks whether the code is still valid when you connect.
+
+If Linux setup cannot reach the Codex installer or package download, it retries once using [OpenAI’s installer on GitHub](https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh) and GitHub Releases. Certificate, checksum and local installation failures stop setup.
 
 Allow registration with sudo to install the shared `/usr/local/bin/ai-karilaa` command. Each user needs their own installation and pairing. The client, its files and its systemd service run under that user's account. If you decline or sudo is unavailable, the installer places the command in `~/.local/bin`. If necessary, add that directory to your shell's PATH with `export PATH="$HOME/.local/bin:$PATH"`. Run `ai-karilaa register` to retry registration.
 

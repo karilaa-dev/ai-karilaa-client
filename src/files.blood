@@ -69,17 +69,27 @@ fn leaf(path: str) -> str {
     parts[parts.len()-1].clone()
 }
 
-fn read_chunk(secret: [u8; 32], req: Request, mut reply: Reply) -> bool needs { std.os.Libc, std.sys.Random } {
-    if req.limit > CHUNK { return false }
-    let .Some(dir) = parent_dir(req, false) else { return false }
+fn open_read(dir: std.os.DirFd, name: str) -> Option<std.os.Fd> needs { std.os.Libc } {
+    let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK
+    try { .Some(dir.open_at_bytes(name, flags, 0)?) } catch { std.os.Errno { code: _ } => .None }
+}
+
+fn workspace_file(req: Request) -> Option<std.os.Fd> needs { std.os.Libc } {
+    let .Some(dir) = parent_dir(req, false) else { return .None }
     defer dir.close_quiet()
+    open_read(dir, leaf(req.path))
+}
+
+fn read_chunk(home: str, key: str, secret: [u8; 32], req: Request, mut reply: Reply) -> bool needs { std.os.Libc, std.sys.Random } {
+    if req.limit > CHUNK { return false }
+    let source = if req.snapshot.is_none() { workspace_file(req) } else { open_snapshot(home, key, req) }
+    let .Some(fd) = move source else { return false }
+    defer std.os.close_quiet(move fd)
     try {
-        let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK
-        let fd = dir.open_at_bytes(leaf(req.path), flags, 0)?
-        defer std.os.close_quiet(move fd)
         let stat = fd.fstat()?
         if std.sys.stat_mode(stat) & 61440 != 32768 || std.sys.stat_size(stat) < 0 { return false }
         let size = std.sys.stat_size(stat).to_u64()
+        if req.snapshot.is_some() && (size < 12 || size > MAX_SNAPSHOT) { return false }
         reply.size = size
         if req.action == "stat" { return true }
         if req.offset > size || req.limit == 0 { return false }

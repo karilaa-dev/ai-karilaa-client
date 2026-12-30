@@ -1,0 +1,146 @@
+namespace karilaa
+
+// Native image tools often overwrite a single screenshot. Keep each view
+// private to this pairing and out of the project, including in Full mode.
+const MAX_SNAPSHOT: u64 = 12 * CHUNK
+const SNAPSHOT_BUDGET: u64 = 128 * CHUNK
+const SNAPSHOT_COUNT: u64 = 256
+
+fn snapshot_name(key: str, req: Request) -> str {
+    let .Some(id) = req.snapshot else { return "" }
+    let scope = "image-v1/$id/${req.mode}/${req.folder.len()}/${req.folder}/${req.path}"
+    std.enc.hex_str(std.crypto.hmac_sha256(key, scope))
+}
+
+fn snapshot_dir(home: str, create: bool) -> Option<std.os.DirFd> needs { std.os.Libc } {
+    try {
+        let root = std.os.DirFd.open_dir_nofollow(home)?
+        defer root.close_quiet()
+        if create {
+            try { root.mkdir_at_bytes("tool-images", 448)? } catch {
+                std.os.Errno { code } => if code != std.os.EEXIST { return .None },
+            }
+        }
+        .Some(root.open_dir_at_nofollow("tool-images")?)
+    } catch { std.os.Errno { code: _ } => .None }
+}
+
+fn open_snapshot(home: str, key: str, req: Request) -> Option<std.os.Fd> needs { std.os.Libc } {
+    let .Some(dir) = snapshot_dir(home, false) else { return .None }
+    defer dir.close_quiet()
+    open_read(dir, snapshot_name(key, req))
+}
+
+fn snapshot_entry(entry: std.sys.DirEntry) -> bool {
+    entry.kind is .File && entry.name.len() == 64 && std.enc.is_lower_hex(entry.name)
+}
+
+// Called under the same pairing lock on explicit disconnect and revocation.
+fn clear_snapshots(home: str) needs { std.os.Libc } {
+    let .Some(dir) = snapshot_dir(home, false) else { return }
+    defer dir.close_quiet()
+    let entries = try { dir.list_dir()? } catch { std.os.Errno { code: _ } => return }
+    for item in entries {
+        if snapshot_entry(item) { try { dir.unlink_at(item.name, 0)? } catch { std.os.Errno { code: _ } => continue } }
+    }
+}
+
+struct SnapshotEntry { name: str, size: u64, written: i64 }
+
+fn make_snapshot_room(dir: std.os.DirFd, name: str, size: u64) -> bool needs { std.os.Libc } {
+    try {
+        let entries = Vec.new<SnapshotEntry>()
+        let total = size
+        for item in dir.list_dir()? {
+            if !snapshot_entry(item) { continue }
+            if item.name == name { return false }
+            let info = std.sys.stat_meta(dir.fstatat(item.name, std.os.AT_SYMLINK_NOFOLLOW)?)
+            if !(info.kind is .File) || info.len > MAX_SNAPSHOT { return false }
+            entries.push(SnapshotEntry { name: item.name.clone(), size: info.len, written: info.modified.ns })
+            total += info.len
+        }
+        entries.sort_by_key(|entry: SnapshotEntry| -> i64 { entry.written })
+        let left = entries.len()
+        for old in entries {
+            if left < SNAPSHOT_COUNT && total <= SNAPSHOT_BUDGET { break }
+            dir.unlink_at(old.name, 0)?
+            total -= old.size
+            left -= 1
+        }
+        true
+    } catch { std.os.Errno { code: _ } => false }
+}
+
+fn raster_image(path: str, bytes: [u8]) -> bool {
+    if bytes.len < 12 { return false }
+    let name = std.text.ascii_lower_str(path)
+    if name.ends_with(".png") { return bytes.starts_with(b"\x89PNG\r\n\x1a\n") }
+    if name.ends_with(".jpg") || name.ends_with(".jpeg") { return bytes.starts_with(b"\xff\xd8\xff") }
+    if name.ends_with(".gif") { return bytes.starts_with("GIF87a") || bytes.starts_with("GIF89a") }
+    if name.ends_with(".webp") { return bytes.starts_with("RIFF") && bytes[8..].starts_with("WEBP") }
+    name.ends_with(".avif") && (bytes[4..].starts_with("ftypavif") || bytes[4..].starts_with("ftypavis"))
+}
+
+fn capture_snapshot(home: str, cfg: Config, req: Request, mut reply: Reply) -> bool needs { std.os.Libc, std.sys.Fs } {
+    let .Some(source) = workspace_file(req) else { return false }
+    defer std.os.close_quiet(move source)
+    try {
+        let info = std.sys.stat_meta(source.fstat()?)
+        if !(info.kind is .File) || info.len < 12 || info.len > MAX_SNAPSHOT || info.len > req.limit { return false }
+        let data = Vec.zeroed_u8(info.len)
+        let offset = 0u64
+        while offset < info.len {
+            let n = source.pread(mut data.items.slice_mut(offset, info.len), offset)?
+            if n == 0 { return false }
+            offset += n
+        }
+        if !raster_image(req.path, data) || std.sys.stat_meta(source.fstat()?) != info { return false }
+        // A new screenshot may have replaced the file since view_image read it.
+        // Check the exact buffer we will save before creating or evicting any copies.
+        if std.enc.hex_str(std.crypto.sha256(data.view_of())) != req.snapshotSha256 { return false }
+        let lock = std.sys.Fs.try_lock_path(join(home, "connection.json"))?
+        let .Some(guard) = move lock else { return false }
+        defer guard.release()
+        if !paired_with(home, cfg) { return false }
+        let .Some(dir) = snapshot_dir(home, true) else { return false }
+        defer dir.close_quiet()
+        let name = snapshot_name(cfg.Key, req)
+        if !make_snapshot_room(dir, name, info.len) { return false }
+        let flags = std.os.O_CREAT | std.os.O_EXCL | std.os.O_WRONLY | std.os.O_CLOEXEC
+        let file = dir.open_at_bytes(name, flags, 384)?
+        let wrote = try { std.os.write_all(file, data)?; true } catch { std.os.Errno { code: _ } => false }
+        let closed = try { std.os.close(move file)?; true } catch { std.os.Errno { code: _ } => false }
+        if !wrote || !closed { dir.unlink_at(name, 0)?; return false }
+        reply.size = info.len
+        true
+    } catch {
+        std.os.Errno { code: _ } => false,
+        std.sys.IoError { kind: _, path: _ } => false,
+    }
+}
+
+test "tool snapshots require a supported raster signature matching the extension" {
+    assert raster_image("image.PNG", b"\x89PNG\r\n\x1a\n1234")
+    assert raster_image("image.jpeg", b"\xff\xd8\xff123456789")
+    assert raster_image("image.webp", "RIFF1234WEBP")
+    assert raster_image("image.gif", "GIF89a123456")
+    assert raster_image("image.avif", "1234ftypavif")
+    assert !raster_image("image.jpg", "GIF89a123456")
+    assert !raster_image("image.png", "<svg>not a bitmap</svg>")
+    assert !raster_image("image.webp", "RIFF")
+    assert !raster_image("image.png.exe", b"\x89PNG\r\n\x1a\n1234")
+}
+
+test "tool snapshot IDs are private to a pairing and workspace" {
+    let req = Request { action: "snapshot", mode: "auto", folder: "/workspace", path: "screen.png",
+        snapshot: .Some("00000000-0000-0000-0000-000000000001") }
+    let key = snapshot_name("first", req)
+    assert key != snapshot_name("other", req)
+    req.action = "preview"
+    assert key == snapshot_name("first", req)
+    req.mode = "full"
+    assert key != snapshot_name("first", req)
+    req.mode = "auto"
+    req.folder = "/workspace2"
+    assert key != snapshot_name("first", req)
+}

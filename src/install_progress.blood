@@ -6,6 +6,8 @@ struct Install {
     stage: u8 = 0,
     version: str = "",
     failure: u8 = 0,
+    http: u64 = 0,
+    exit_code: u8 = 0,
 }
 
 fn event(state: Install, record: str) needs { std.sys.Stdio } {
@@ -20,6 +22,20 @@ fn advance(mut state: Install, stage: u8) needs { std.sys.Stdio } {
     event(state, "S$stage")
 }
 
+fn report_install_failure(state: Install) needs { std.sys.Stdio } {
+    if state.http != 0 { event(state, "H${state.http}") }
+    if state.exit_code != 0 { event(state, "X${state.exit_code}") }
+}
+
+fn download_failure(code: u8) -> bool {
+    // DNS, connection, transfer, HTTP and timeout errors. Never switch
+    // sources on certificate, local I/O or verification failures.
+    match code {
+        5 | 6 | 7 | 16 | 18 | 22 | 28 | 52 | 55 | 56 | 92 => true,
+        _ => false,
+    }
+}
+
 fn installer_failure(message: str) -> u8 {
     let line = std.text.lower(message)
     if line.contains("untrusted mount point") || line == "ka:link" { return 76 }
@@ -29,7 +45,6 @@ fn installer_failure(message: str) -> u8 {
     if line == "ka:path" { return 80 }
     if line.contains("checksum") || line.contains("sha-256 digest") { return 67 }
     if line.contains("trustfailure") || line.contains("securechannelfailure") || line.contains("certificate") || line.contains("tls") { return 62 }
-    if line.contains("timed out") || line.contains("timeout") { return 70 }
     if line.contains("access is denied") || line.contains("permission denied") || line == "ka:denied" { return 63 }
     if line.contains("in use") || line.contains("being used by another process") || line.contains("install lock") { return 64 }
     if line.contains("not enough space") || line.contains("no space left") || line.contains("disk full") { return 65 }
@@ -39,6 +54,7 @@ fn installer_failure(message: str) -> u8 {
     if line.contains("unsupported platform") || line.contains("unsupported architecture") { return 71 }
     if line.contains("failed verification") || line.contains("did not report expected version") { return 72 }
     if line == "ka:dependency" || line.contains("command not found") || line.contains("is required to install codex") || line.contains("is required to verify the codex download") { return 74 }
+    if line.contains("timed out") || line.contains("timeout") { return 70 }
     if line == "ka:download" { return 46 }
     if line.starts_with("ka:web=") || line.contains("could not resolve") || line.contains("failed to connect")
         || line.contains("could not fetch github") || line.contains("failed to resolve the latest") { return 61 }
@@ -54,7 +70,7 @@ fn installer_line(mut state: Install, raw: str) needs { std.sys.Stdio } {
         let version = try { std.text.strip_prefix(line, "==> Resolved version: ")? } catch { _ => return }
         if version_number(version).is_some() && state.version.is_empty() {
             state.version = version.clone()
-            event(state, "V$version")
+            if !std.os.linux() { event(state, "V$version") }
         }
         return
     }
@@ -63,17 +79,33 @@ fn installer_line(mut state: Install, raw: str) needs { std.sys.Stdio } {
         advance(mut state, 4)
         return
     }
+    // A trailing generic download error must never hide a verification,
+    // permission or other non-retryable failure earlier in this attempt.
+    if std.os.linux() && state.failure != 0 && state.failure != 61 && state.failure != 70 { return }
     if line.starts_with("KA:http=") || line.starts_with("curl: (22) ") {
+        if line.starts_with("curl: (22) ") { state.failure = 61 }
         let words = line.replace("=", " ").split(" ")
         let http = try { std.num.parse_u64(words[words.len() - 1])? } catch { _ => 0 }
         if http >= 400 && http <= 599 {
-            event(state, "H$http")
+            state.http = http
             state.failure = 61
         }
         return
     }
     let failure = installer_failure(line)
-    if failure != 0 { state.failure = failure }
+    if failure != 0 {
+        state.failure = failure
+        if std.os.linux() && failure != 61 { state.http = 0 }
+        return
+    }
+    if std.os.linux() && line.starts_with("curl: (") {
+        let parts = line[7..line.len()].clone().split(")")
+        let code = try { std.num.parse_u64(parts[0])? } catch {
+            std.Malformed { at: _ } => return,
+            std.Overflow {} => return,
+        }
+        if code <= 255 && download_failure(code.to_u8()) { state.failure = 61 }
+    }
 }
 
 fn install_stream(cmd: std.sys.Command, mut state: Install) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
@@ -110,7 +142,7 @@ fn install_stream(cmd: std.sys.Command, mut state: Install) -> u8 needs { std.sy
             let line = try { pending.to_str()? } catch { _ => "" }
             installer_line(mut state, line)
         }
-        event(state, "X$code")
+        state.exit_code = code
         if state.failure != 0 { return state.failure }
         if state.stage == 1 { return 46 }
         return 47
@@ -166,38 +198,74 @@ fn machine_script() -> str {
     script
 }
 
+fn posix_attempt(home: str, curl: str, github: bool, mut state: Install) -> u8
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let url = if github { "https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh" }
+        else { "https://chatgpt.com/codex/install.sh" }
+    let fetch = std.sys.command(curl)
+    // The complete script must fit in one /bin/sh -c argument.
+    fetch.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "10", "--max-time", "30", "--max-filesize", "122880", url]
+    let env = installer_env(false)
+    fetch.env = .Some(env.clone())
+    let result = try { std.sys.Process.run_status(fetch)? } catch { std.sys.IoError { kind: _, path: _ } => return 74 }
+    if !(result.status is .Code(0)) {
+        state.exit_code = match result.status { .Code { code } => code, _ => 1 }
+        for line in result.stderr.lines() { installer_line(mut state, line) }
+        if state.failure != 0 { return state.failure }
+        return if download_failure(state.exit_code) { 61 } else { 46 }
+    }
+    if !result.stdout.starts_with("#!") { return 46 }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", result.stdout.clone()]
+    cmd.cwd = home.clone()
+    if github { env.push("CODEX_INSTALLER_USE_RELEASES_OPENAI_COM=false") }
+    cmd.env = .Some(move env)
+    advance(mut state, 2)
+    install_stream(cmd, mut state)
+}
+
+fn install_posix(home: str, curl: str, mut state: Install) -> u8
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let status = posix_attempt(home, curl, false, mut state)
+    // Retry once, only before files are installed. A worker deadline is
+    // different from curl reporting that a network request timed out.
+    if std.os.linux() && state.stage < 4 && (status == 61 || (status == 70 && state.exit_code != 0)) {
+        state = Install { progress: state.progress, stage: state.stage }
+        status = posix_attempt(home, curl, true, mut state)
+    }
+    if std.os.linux() && status == 0 && !state.version.is_empty() { event(state, "V${state.version}") }
+    status
+}
+
 fn install_codex(home: str, progress: bool, machine: bool) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
     if std.sys.Env.var_non_empty("AI_KARILAA_CODEX").is_some() { return 45 }
     if !check_shell() { return 44 }
     let state = Install { progress }
     advance(mut state, 1)
-    let cmd = std.sys.command(if windows() { powershell() } else { "/bin/sh" })
-    if windows() {
+    let status = if windows() {
+        let cmd = std.sys.command(powershell())
         cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", if machine { machine_script() } else { install_script() }]
+        cmd.env = .Some(installer_env(true))
+        cmd.cwd = home.clone()
+        install_stream(cmd, mut state)
     } else {
-        let fetch = std.sys.command("/usr/bin/curl")
-        fetch.args = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-            "--max-time", "30", "https://chatgpt.com/codex/install.sh"]
-        let result = try { std.sys.Process.run_status(fetch)? } catch { _ => return 74 }
-        if !(result.status is .Code(0)) {
-            let code = match result.status { .Code { code } => code, _ => 1 }
-            event(state, "X$code")
-            for line in result.stderr.lines() { installer_line(mut state, line) }
-            if state.failure != 0 { return state.failure }
-            return 46
-        }
-        if !result.stdout.starts_with("#!") { return 46 }
-        cmd.args = ["-c", result.stdout.clone()]
-        advance(mut state, 2)
+        install_posix(home, "/usr/bin/curl", mut state)
     }
-    cmd.env = .Some(installer_env(windows()))
-    cmd.cwd = home.clone()
-    let status = install_stream(cmd, mut state)
-    if status != 0 { return status }
-    advance(mut state, 4)
     let exe = if machine { machine_path() } else { standalone_path() }
+    if status != 0 {
+        // A failed junction can leave a complete official package behind.
+        // Keep the original error if the exact version cannot be used.
+        if !windows() || machine || status != 76 { report_install_failure(state); return status }
+        let .Some(direct) = unlinked_release(state.version) else { report_install_failure(state); return status }
+        exe = move direct
+    }
+    advance(mut state, 4)
     advance(mut state, 5)
-    if !compatible_release(home, exe, state.version) { return 72 }
+    if !compatible_release(home, exe, state.version) {
+        if status != 0 { report_install_failure(state); return status }
+        return 72
+    }
     advance(mut state, 6)
     if !save_private(home, "codex.path", exe) { return 48 }
     0
@@ -217,4 +285,79 @@ test "installer errors have distinct remedies" {
     assert installer_failure("KA:canceled") == 78
     assert installer_failure("KA:machine") == 79
     assert installer_failure("KA:path") == 80
+}
+
+@target(os: "linux")
+test "Codex retries unavailable installer and package endpoints through official GitHub" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let curl = tmp.join("mock-curl")?
+        let d = "$"
+        let fixed = std.sys.EnvMap.from([
+            ("HOME", tmp.path()), ("PATH", "/usr/bin:/bin"), ("CODEX_RELEASE", "untrusted"),
+            ("CODEX_INSTALLER_USE_RELEASES_OPENAI_COM", "untrusted"),
+        ])?
+        provide { std.sys.Env.Fixed(move fixed), std.sys.Stdio.Capture } {
+            for (primary, expected) in [
+                ("echo 'curl: (22) HTTP error 403' >&2; exit 22", 0u8),
+                ("echo '#!/bin/sh'; echo 'echo \"==> Resolved version: 0.179.0\"; echo \"==> Downloading Codex CLI\"; echo \"curl: (6) Could not resolve host: releases.openai.com\"; exit 1'", 0u8),
+                ("echo 'curl: (60) SSL certificate error' >&2; exit 60", 62u8),
+                ("echo '#!/bin/sh'; echo 'echo \"checksum mismatch\"; exit 1'", 67u8),
+                ("echo '#!/bin/sh'; echo 'echo \"Permission denied\"; exit 1'", 63u8),
+                ("echo '#!/bin/sh'; echo 'echo \"==> Installing standalone\"; echo \"curl: (56) Connection reset\"; exit 1'", 61u8),
+                ("echo '<html>access denied</html>'", 46u8),
+            ] {
+                let script = "#!/bin/sh\nset -e\n"
+                script.push("[ -z \"${d}CODEX_RELEASE${d}CODEX_INSTALLER_USE_RELEASES_OPENAI_COM\" ]\n")
+                script.push("[ \"${d}1 ${d}2 ${d}3 ${d}4 ${d}5 ${d}6\" = '-q -fsSL --proto =https --proto-redir =https' ]\n")
+                script.push("for url do :; done\ncase ${d}url in\n")
+                script.push("https://chatgpt.com/codex/install.sh) $primary ;;\n")
+                script.push("https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh) cat <<'EOF'\n")
+                script.push("#!/bin/sh\n[ \"${d}CODEX_NON_INTERACTIVE:${d}CODEX_INSTALLER_USE_RELEASES_OPENAI_COM\" = '1:false' ] || exit 17\n")
+                script.push("echo '==> Resolved version: 0.180.0'\necho '==> Downloading Codex CLI'\nEOF\n;;\n*) exit 19 ;;\nesac\n")
+                std.os.replace_file_bytes_with_mode(curl, script, .RenameOnly, 448)?
+                let state = Install { progress: true }
+                advance(mut state, 1)
+                assert install_posix(tmp.path(), curl, mut state) == expected
+                if expected == 0 {
+                    assert state.version == "0.180.0"
+                    assert std.sys.Stdio.Capture.stdout_text()? == "S1\nS2\nS3\nV0.180.0\n"
+                } else {
+                    assert state.version.is_empty()
+                }
+                std.sys.Stdio.Capture.clear_stdout()
+            }
+            // If both sources fail, expose only the last bounded diagnosis.
+            let both = "#!/bin/sh\nfor url do :; done\ncase ${d}url in *chatgpt.com*) code=403 ;; *) code=502 ;; esac\necho \"curl: (22) HTTP error ${d}code\" >&2; exit 22\n"
+            std.os.replace_file_bytes_with_mode(curl, both, .RenameOnly, 448)?
+            let failed = Install { progress: true }
+            advance(mut failed, 1)
+            assert install_posix(tmp.path(), curl, mut failed) == 61
+            report_install_failure(failed)
+            assert std.sys.Stdio.Capture.stdout_text()? == "S1\nH502\nX22\n"
+        }
+    }
+}
+
+@target(os: "linux")
+test "Codex download failures cannot hide local or safety failures" {
+    provide { std.sys.Stdio.Capture } {
+        for (line, status) in [("Permission denied", 63u8), ("TLS certificate error", 62u8), ("install lock timed out", 64u8),
+            ("checksum mismatch", 67u8), ("failed verification", 72u8), ("no space left", 65u8)] {
+            let state = Install { progress: true, exit_code: 1, stage: 3 }
+            installer_line(mut state, line)
+            installer_line(mut state, "curl: (22) The requested URL returned error: 403")
+            installer_line(mut state, "Failed to resolve the latest Codex release version.")
+            assert state.failure == status
+            assert state.http == 0
+        }
+        let state = Install { progress: true, exit_code: 22 }
+        installer_line(mut state, "curl: (22) The requested URL returned error: 502")
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        report_install_failure(state)
+        assert std.sys.Stdio.Capture.stdout_text()? == "H502\nX22\n"
+        assert !download_failure(60)
+        assert !download_failure(23)
+    }
 }

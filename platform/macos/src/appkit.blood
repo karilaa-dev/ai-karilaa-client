@@ -24,7 +24,12 @@ extern service Cocoa {
     @objc("startAnimation:") fn start_animation(indicator: Obj, sender: u64);
     @objc("stopAnimation:") fn stop_animation(indicator: Obj, sender: u64);
     @objc("center") fn center(window: Obj);
+    fn native_window(host: u64) -> Option<Obj> = "blood_mac_nswindow"
+    @objc("isMiniaturized") fn minimized(window: Obj) -> bool;
+    @objc("isVisible") fn visible(window: Obj) -> bool;
+    @objc("deminiaturize:") fn restore(window: Obj, sender: u64);
     @objc("makeKeyAndOrderFront:") fn front(window: Obj, sender: u64);
+    @objc("orderFrontRegardless") fn front_while_inactive(window: Obj);
     @objc("orderOut:") fn hide(window: Obj, sender: u64);
     @objc("systemUptime") fn uptime(process: Obj) -> f64;
     @objc("setAutoenablesItems:") fn autoenable(menu: Obj, enabled: bool);
@@ -74,6 +79,8 @@ extern service Cocoa {
     @objc("sharedApplication") fn app(o: Obj) -> Obj;
     @objc("setActivationPolicy:") fn policy(o: Obj, p: i64) -> bool;
     @objc("finishLaunching") fn launch(app: Obj);
+    @objc("activate") fn request_activation(app: Obj);
+    @objc("isActive") fn active(app: Obj) -> bool;
     @objc("activateIgnoringOtherApps:") fn activate(app: Obj, active: bool);
     @objc("setMessageText:") fn title(alert: Obj, v: Obj);
     @objc("setInformativeText:") fn detail(alert: Obj, v: Obj);

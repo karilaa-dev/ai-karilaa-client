@@ -1,5 +1,22 @@
 #!/bin/bash -p
 # Thin user-service wrapper. The Blood worker owns pairing, Codex and the connection.
+
+# The bundled installer also sources this prompt for manual upgrades. Only
+# Enter or an explicit refusal means no. EOF cancels the current operation.
+confirm() {
+  local answer
+  while true; do
+    IFS= read -r -p "$1 [y/N] " answer || exit 1
+    case "${answer,,}" in
+      y|yes|да|так) return 0 ;;
+      ''|n|no|нет|ні) return 1 ;;
+    esac
+    say 'Enter y or n.' 'Введите y или n.' 'Введіть y або n.' >&2
+    printf '\n' >&2
+  done
+}
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+
 set -euo pipefail
 umask 077
 (( EUID != 0 )) || { echo 'Run ai-karilaa as your regular user.' >&2; exit 1; }
@@ -10,7 +27,6 @@ say() {
   case "$language" in ru*) printf '%s' "$2" ;; uk*) printf '%s' "$3" ;; *) printf '%s' "$1" ;; esac
 }
 fail() { say "$@" >&2; printf '\n' >&2; exit 1; }
-accepted() { [[ $1 =~ ^(y|Y|yes|Yes|да|так)$ ]]; }
 usage() {
   cat <<'HELP'
 ai-karilaa status | version | start | stop | restart
@@ -35,10 +51,9 @@ LAUNCHER
 }
 
 register_command() {
-  local shared=/usr/local/bin/ai-karilaa personal=$HOME/.local/bin/ai-karilaa allow=n
+  local shared=/usr/local/bin/ai-karilaa personal=$HOME/.local/bin/ai-karilaa
   if [[ ! -e "$shared" && ! -L "$shared" && -t 0 ]] && command -v sudo >/dev/null; then
-    read -r -p "$(say 'Register ai-karilaa for all users with sudo?' 'Зарегистрировать ai-karilaa для всех пользователей через sudo?' 'Зареєструвати ai-karilaa для всіх користувачів через sudo?') [y/N] " allow || allow=n
-    if accepted "$allow"; then
+    if confirm "$(say 'Register ai-karilaa for all users with sudo?' 'Зарегистрировать ai-karilaa для всех пользователей через sudo?' 'Зареєструвати ai-karilaa для всіх користувачів через sudo?')"; then
       # sudo only copies fixed text from stdin. All setup, updates and service
       # management stay under the unprivileged user's account.
       launcher | sudo -- /usr/bin/install -D -T -m 0755 -- /dev/stdin "$shared" || :
@@ -102,8 +117,37 @@ disconnect() {
   fi
 }
 
+valid_folder() {
+  local parent=$1 resolved
+  [[ $parent == /* && $parent != / ]] || return 1
+  printf '%s' "$1" | ./core/ka-client validate-setup folder || return 1
+  # Check both the resolved destination and the nearest existing parent.
+  # Creating the folder still waits for explicit consent.
+  resolved=$(realpath -m -- "$1" 2>/dev/null) || return 1
+  if [[ $resolved != "$1" ]]; then
+    printf '%s' "$resolved" | ./core/ka-client validate-setup folder || return 1
+  fi
+  while [[ ! -e "$parent" && ! -L "$parent" ]]; do
+    parent=${parent%/*}
+    parent=${parent:-/}
+  done
+  [[ -d "$parent" && -w "$parent" && -x "$parent" ]]
+}
+
+read_pair_code() {
+  local prompt=$1 status=${2:-45}
+  while true; do
+    IFS= read -r -s -p "$prompt: " code || return "$status"
+    printf '\n'
+    if [[ -z $code ]] || printf '%s' "$code" | ./core/ka-client validate-setup code; then return 0; fi
+    status=45
+    say 'Paste a valid K2 code from Settings → Computers.' 'Вставьте верный код K2 из раздела «Настройки → Компьютеры».' 'Вставте дійсний код K2 з розділу «Налаштування → Комп’ютери».' >&2
+    printf '\n' >&2
+  done
+}
+
 pair() {
-  local server code folder name allow status
+  local server code folder name status
   local default_server=https://aitg.karilaa.dev default_folder=$HOME/.ai-karilaa
   say 'Only connect to a trusted website using your own account. While active, this client lets the site and potentially its owner read files and run commands on this computer. Auto uses the Codex sandbox.' \
       'Подключайте только свой аккаунт на сайте, которому доверяете. Пока клиент работает, сайт и, возможно, его владелец смогут читать файлы и выполнять команды на компьютере. «Авто» использует песочницу Codex.' \
@@ -115,24 +159,31 @@ pair() {
         'У застосунку ввімкнено повний доступ. Щоб вимкнути, скасуйте підключення й виконайте ai-karilaa access.'
     printf '\n'
   fi
-  read -r -p "$(say 'Website' 'Сайт' 'Сайт') [$default_server]: " server
-  server=${server:-"$default_server"}
-  read -r -p "$(say 'Default folder' 'Папка по умолчанию' 'Типова папка') [$default_folder]: " folder
-  folder=${folder:-"$default_folder"}
+  while true; do
+    IFS= read -r -p "$(say 'Website' 'Сайт' 'Сайт') [$default_server]: " server || return 44
+    server=${server:-"$default_server"}
+    if printf '%s' "$server" | ./core/ka-client validate-setup website; then break; fi
+    say 'Enter the website address from Settings → Computers.' 'Введите адрес сайта из раздела «Настройки → Компьютеры».' 'Введіть адресу сайту з розділу «Налаштування → Комп’ютери».' >&2
+    printf '\n' >&2
+  done
+  while true; do
+    IFS= read -r -p "$(say 'Default folder' 'Папка по умолчанию' 'Типова папка') [$default_folder]: " folder || return 46
+    folder=${folder:-"$default_folder"}
+    if valid_folder "$folder"; then break; fi
+    say 'Enter an absolute path to a writable folder.' 'Укажите абсолютный путь к доступной для записи папке.' 'Укажіть абсолютний шлях до доступної для запису папки.' >&2
+    printf '\n' >&2
+  done
   name=$(uname -n)
-  [[ "$folder" == /* && "$folder" != / ]] || fail 'Use an absolute folder path.' 'Укажите абсолютный путь к папке.' 'Укажіть абсолютний шлях до папки.'
   say 'Press Enter to connect in your browser. On a computer without a browser, paste a one-time K2 code from Settings → Computers.' \
       'Нажмите Enter для подключения через браузер. Если браузера нет, вставьте одноразовый код K2 из раздела «Настройки → Компьютеры».' \
       'Натисніть Enter для підключення через браузер. Якщо браузера немає, вставте одноразовий код K2 з розділу «Налаштування → Комп’ютери».'
   printf '\n'
-  read -r -s -p "$(say 'K2 code (optional)' 'Код K2 (необязательно)' 'Код K2 (необов’язково)'): " code
-  printf '\n'
+  read_pair_code "$(say 'K2 code (optional)' 'Код K2 (необязательно)' 'Код K2 (необов’язково)')"
   if systemctl --user is-active --quiet "$unit"; then
     say 'The running client and its tasks will stop.' 'Клиент и его задачи будут остановлены.' 'Клієнт і його завдання буде зупинено.'
     printf '\n'
   fi
-  read -r -p "$(say 'Connect and run at login?' 'Подключить и запускать при входе?' 'Підключити й запускати під час входу?') [y/N] " allow
-  accepted "$allow" || exit 1
+  confirm "$(say 'Connect and run at login?' 'Подключить и запускать при входе?' 'Підключити й запускати під час входу?')" || exit 1
   mkdir -p -- "$folder"
   folder=$(cd -- "$folder" && pwd -P)
   [[ -w "$folder" && -x "$folder" ]] || fail 'Folder needs write access.' 'Нужна запись в папку.' 'Потрібен запис до папки.'
@@ -145,8 +196,7 @@ pair() {
   printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup) || {
     status=$?
     [[ -z $code && $status -ge 52 && $status -le 55 ]] || return "$status"
-    read -r -s -p "$(say 'Paste a K2 code or press Enter to cancel' 'Вставьте код K2 или нажмите Enter для отмены' 'Вставте код K2 або натисніть Enter для скасування'): " code || return "$status"
-    printf '\n'
+    read_pair_code "$(say 'Paste a K2 code or press Enter to cancel' 'Вставьте код K2 или нажмите Enter для отмены' 'Вставте код K2 або натисніть Enter для скасування')" "$status"
     [[ -n $code ]] || return "$status"
     printf '%s\n' "$server" "$code" "$name" "$folder" | (cd core && ./ka-client setup)
   }
@@ -166,8 +216,7 @@ toggle_access() {
     say 'Enable Full access and restart the client?' 'Включить полный доступ и перезапустить клиент?' 'Увімкнути повний доступ і перезапустити клієнт?'
     option=--enable-full-access
   fi
-  read -r -p ' [y/N] ' answer
-  accepted "$answer" || exit 0
+  confirm "" || exit 0
   file=$(mktemp ./access.XXXXXXXX)
   trap 'rm -f -- "$file"' EXIT
   printf 'AI_KARILAA_OPTIONS=%s\n' "$option" > "$file"
@@ -229,7 +278,7 @@ codex_failure() {
 }
 
 update_codex() {
-  local allow version
+  local version
   # The package installer already holds the lock and will activate the service.
   if [[ $1 != setup ]]; then lock_installation; fi
   if [[ $1 == setup ]]; then
@@ -243,8 +292,9 @@ update_codex() {
   fi
   if [[ $1 != remote ]]; then
     printf '\nhttps://chatgpt.com/codex/install.sh\n'
-    read -r -p ' [y/N] ' allow
-    if ! accepted "$allow"; then
+    say 'If unavailable, use the official GitHub copy' 'Если недоступен, использовать официальную копию на GitHub' 'Якщо недоступний, використати офіційну копію на GitHub'
+    printf '\nhttps://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh\n'
+    if ! confirm ""; then
       if [[ $1 == setup ]]; then return 1; fi
       return 0
     fi

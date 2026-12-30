@@ -64,8 +64,8 @@ fn apply(home: str, cfg: Config, secret: [u8; 32], req: Request, action: str, mu
         "write" | "upload" => put_chunk(mut files, secret, req, cfg.Key, mut reply),
         "publish" => publish_upload(mut files, req),
         "discard-upload" => discard_upload(cfg.Key, req, mut reply),
-        "preview" => read_chunk(secret, req, mut reply),
-        "stat" => read_chunk(secret, req, mut reply),
+        "snapshot" => capture_snapshot(home, cfg, req, mut reply),
+        "preview" | "stat" => read_chunk(home, cfg.Key, secret, req, mut reply),
         _ => false,
     }
 }
@@ -162,7 +162,7 @@ fn serve(home: str, cfg: Config, caps: Capabilities, tray: bool, mut maintenance
                     continue
                 }
                 let action = decide(req, caps.full, windows(), mut sessions)
-                if action == "preview" || action == "upload" || action == "write" {
+                if action == "preview" || action == "snapshot" || action == "upload" || action == "write" {
                     file_until = http.read_deadline(std.sys.Clock.now(), 1500)
                 }
                 let reply = Reply { id: req.id.clone() }
