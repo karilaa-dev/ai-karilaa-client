@@ -193,8 +193,9 @@ jobs:
 
           ### What’s new
 
-          - **Safer attachment recovery.** When a supported website sends an attachment, the client stages it locally until the website records a receipt. If a send fails, the client can verify the original file before cleaning it up, even after a reconnect.
-          - **Local edits stay on your computer.** Recovery checks file identity and contents locally. It detects edits even when the file size stays the same, and it works when the two clocks disagree. The website also protects files used by another message.
+          - Windows and macOS can offer updates at launch using WinSparkle and Sparkle. You can also check for updates from Settings.
+          - The desktop client uses AWS-LC and selects faster connections to the paired website.
+          - Paired chats can save image previews. Setup handles more recovery cases and the Windows installer now shows the correct artwork.
 
           ### Install or update
 
