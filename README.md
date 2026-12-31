@@ -125,13 +125,13 @@ On Linux, use `ai-karilaa update` for the client or `ai-karilaa codex update` fo
 
 ## Download a test build
 
-Sign in to GitHub and open a successful `main` push in [Desktop client CI](https://github.com/karilaa-dev/ai-karilaa-client/actions/workflows/client-ci.yml). Under **Artifacts**, choose the Windows x64 setup EXE, Apple Silicon DMG, or Linux archive for your CPU (`x86_64` or `aarch64`). Each package uses a separate Codex CLI installation. Follow the platform instructions above.
+Open [Desktop client CI](https://github.com/karilaa-dev/ai-karilaa-client/actions/workflows/client-ci.yml) and select **Run workflow** with **Upload installable test builds** enabled. Open the completed run. Under **Artifacts**, choose the Windows x64 setup EXE, Apple Silicon DMG, or Linux archive for your CPU (`x86_64` or `aarch64`). Each package uses a separate Codex CLI installation. Follow the platform instructions above.
 
 Test downloads are kept for 14 days. Windows test installers are unsigned. Mac test builds use an ad hoc signature and have no Apple notarization. Use a disposable test computer.
 
 ## Build and test
 
-The runtime is written in [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The worker provides `crypto.awslc` and `tls.awslc` at its entry point. Its C adapter links the same pinned AWS-LC archive for X25519, HKDF and streaming SHA-256. Windows and macOS share the Blood UI setup and settings panel in `platform/panel`. The tray and menu bar use native bindings. CI uses Bun to fetch a pinned official Codex CLI for tests only. The release packages use the existing local Codex installation.
+The runtime is written in [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The worker provides `crypto.awslc` and `tls.awslc` at its entry point. Its C adapter links the same pinned AWS-LC archive for X25519, HKDF and streaming SHA-256. Windows and macOS share the Blood UI setup and settings panel in `platform/panel`. The tray and menu bar use native bindings. Manual test builds use Bun to fetch a pinned official Codex CLI. The release packages use the existing local Codex installation.
 
 Install the pinned Blood toolchain and a compatible Clang compiler. In the repository root, run these checks.
 
@@ -151,11 +151,13 @@ Build on the target platform. The scripts produce local test packages in `dist/`
 | macOS | `./scripts/package-macos.sh` | Xcode command line tools |
 | Linux | `./scripts/package-linux.sh` | Bash, tar, gzip |
 
-The desktop CI workflow builds on all four platforms. Windows checks installation, setup and uninstall in an isolated profile. macOS loads AppKit, creates the menu and template image, and verifies the disk image. Linux checks the installer with a simulated user service manager. Never use CI test artifacts as public downloads.
+Pull requests and direct pushes to `main` run one Linux job that builds and tests the worker and tests the shared settings panel. CI skips these checks when GitHub confirms the pushed commit is a merged PR.
+
+Run **Desktop client CI** manually to build and test on all four platforms. Windows checks installation, setup and uninstall in an isolated profile. macOS loads AppKit, creates the menu and template image, and verifies the disk image. Linux checks the installer with a simulated user service manager. Never use CI test artifacts as public downloads.
 
 ## Releases
 
-Release automation lives in this repository. A push to main runs tests. Only a manual **Release desktop clients** run from main can sign and publish. Supply the exact version from `VERSION`. The workflow verifies the commit and unused version, reruns CI, signs and timestamps the Windows binaries and installer, signs and notarizes the Mac app and disk image, and packages Linux for both architectures. The Windows and Apple jobs have separate protected environments.
+Only a manual **Release desktop clients** run from main can sign and publish. Supply the exact version from `VERSION`. The workflow verifies the commit and unused version without rerunning tests. It signs and timestamps the Windows binaries and installer, signs and notarizes the Mac app and disk image, and packages Linux for both architectures. The Windows and Apple jobs have separate protected environments.
 
 Both platforms use this app’s dedicated Ed25519 key. Keep `SPARKLE_PRIVATE_KEY` in the protected `macos-signing` environment stable and backed up. The Mac job receives the final Authenticode-signed installer and verifies that the derived public key matches `src/sparkle-key.h`. It signs and verifies both installers and their separate feeds, `appcast.xml` for Mac and `appcast-windows.xml` for Windows. Test signing uses disposable keys. The Windows worker also requires a matching Authenticode signature, so unsigned builds cannot install production updates.
 

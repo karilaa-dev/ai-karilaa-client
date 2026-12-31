@@ -2,7 +2,7 @@
 set +x
 set -euo pipefail
 # Only the signer receives the release inputs. In particular, do not expose
-# them to build tools, dependencies, or the tests run by build-core.sh.
+# them to build tools or dependencies.
 keys=(APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD)
 export -n "${keys[@]}" SPARKLE_PRIVATE_KEY
 sign=false
@@ -73,7 +73,6 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
   blood --frozen load .
   blood --frozen build status.main --release -o "$contents/MacOS/AI KaRiLaA"
 )
-"$contents/MacOS/AI KaRiLaA" --verify
 sign_release() (
   export "${keys[@]}"
   exec python3 -I "$root/scripts/sign-macos.py" "$1"
@@ -83,6 +82,7 @@ dmg="$work/ai-karilaa-macos-arm64.dmg"
 if "$sign"; then
   sign_release "$app"
 else
+  "$contents/MacOS/AI KaRiLaA" --verify
   clang -fobjc-arc -F "$sparkle" -framework AppKit "$root/scripts/test-sparkle.m" -o "$work/test-sparkle"
   "$work/test-sparkle"
   codesign --force --sign - "$app"

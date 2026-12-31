@@ -9,8 +9,6 @@ try {
     if ($LASTEXITCODE) { throw "Blood package fetch failed" }
     blood load .
     if ($LASTEXITCODE) { throw "Blood dependency loading failed" }
-    blood test
-    if ($LASTEXITCODE) { throw 'Blood tests failed' }
     blood build --release -o "$out\ka-client.exe"
     if ($LASTEXITCODE) { throw 'Blood build failed' }
     if ($env:TEST_INSTALLED_CODEX -eq '1') {

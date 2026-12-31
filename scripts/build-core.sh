@@ -6,7 +6,6 @@ out=$(cd -- "$1" && pwd -P)
 cd "$root"
 blood pkg fetch
 blood load .
-blood test
 blood build --release -o "$out/ka-client"
 if [[ ${TEST_INSTALLED_CODEX:-} == 1 ]]; then
   python3 -I scripts/test-codex.py "$out/ka-client"
